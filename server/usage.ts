@@ -61,11 +61,12 @@ function units(amount: string): bigint {
 export function projectGateway(raw: unknown, threadId: string, observedAt: number, source: "cchp" | "sub2api"): Projection {
   const data = ledger.parse(raw);
   if ([...data.requests, ...data.charges].some(row => row.threadId !== threadId)) throw new Error("Gateway thread mismatch");
-  const latest = data.requests.filter(row => row.streaming).sort((a, b) =>
+  const candidates = data.requests.filter(row => row.streaming);
+  const latest = candidates.sort((a, b) =>
     b.completedAt - a.completedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
   )[0];
   const requestInfo = { source, observedAt, sampleAt: latest?.completedAt };
-  const scope = data.complete ? "已查请求中最近完成" : `最近 ${new Set(data.charges.map(row => row.id)).size} 条请求中最近完成`;
+  const scope = data.complete ? "已查请求中最近完成" : `最近 ${new Set(candidates.map(row => row.id)).size} 条流式请求中最近完成`;
   const timingBasis = latest?.basis === "ttft" ? "按首 token 计时" : undefined;
   const totals = new Map<string, bigint>();
   const seen = new Map<string, string>();

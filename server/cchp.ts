@@ -108,6 +108,7 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
     const scan = cached?.metric && cached.expires > now ? undefined :
       cached?.scan ?? newScan(new Date(now).toISOString());
     const previousCursor = scan?.cursor;
+    let performance: { ttft?: Metric; tps?: Metric } = {};
     function saveCost(value: NonNullable<typeof cached>) {
       costByThread.delete(threadId);
       if (costByThread.size >= 16) {
@@ -206,14 +207,15 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
       const recent = !scan || resume ? newScan() : scan;
       await withinBudget(scan && resume ? 1500 : scan ? 4500 : 3000,
         signal => collect(recent, recent === scan ? 10 : 3, signal, true));
-      if (scan && resume) await withinBudget(3000, signal => collect(scan, 7, signal, false));
       if (lifetime.aborted) throw new GatewayError("error");
-
-      const observedAt = clock();
       const readings = recent.finished || recent.cursor
         ? projectGateway({ complete: recent.complete, requests: [...requests.values()],
-          charges: [...recent.charges.values()] }, threadId, observedAt, "cchp")
+          charges: [...recent.charges.values()] }, threadId, clock(), "cchp")
         : unavailable("error");
+      performance = { ttft: readings.ttft, tps: readings.tps };
+      if (scan && resume) await withinBudget(3000, signal => collect(scan, 7, signal, false));
+      if (lifetime.aborted) throw new GatewayError("error");
+      const observedAt = clock();
       if (!scan) {
         if (cached) saveCost({ ...cached, touchedAt: observedAt });
         return { ...readings, cost: cached?.metric };
@@ -235,6 +237,8 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
         ? { ...last, state: "stale" as const, hasMoreBilling: true as const, basis: "显示上次核对的金额" }
         : cost };
     } catch (error) {
+      const state = error instanceof GatewayError ? error.state : "error";
+      const failed = { ...unavailable(state), ...(!lifetime.aborted ? performance : {}) };
       if (error instanceof GatewayUnavailable && !lifetime.aborted) {
         const observedAt = clock();
         const last = cached?.metric;
@@ -242,7 +246,6 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
           observedAt - last.observedAt < 300_000 ? last : undefined;
         const canResume = Boolean(scan?.cursor && !scan.finished);
         if (canResume) saveCost({ touchedAt: observedAt, expires: 0, metric: recentCost, scan });
-        const failed = unavailable("error");
         if (recentCost) return { ...failed, cost: {
           ...recentCost, state: "stale" as const, basis: "显示上次核对的金额",
           hasMoreBilling: canResume ? true as const : undefined,
@@ -254,13 +257,12 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
         }
         return failed;
       }
-      const state = error instanceof GatewayError ? error.state : "error";
       if (state === "rate-limited") {
         if (scan) saveCost({ touchedAt: clock(), expires: 0, metric: cached?.metric, scan });
-        return unavailable(state, { retryAt, hasMoreBilling: scan ? true : undefined });
+        return { ...failed, cost: { ...failed.cost, retryAt, hasMoreBilling: scan ? true as const : undefined } };
       }
       costByThread.delete(threadId);
-      return unavailable(state);
+      return failed;
     }
   }
   return async (threadId: string | null, lifetime: AbortSignal) => {

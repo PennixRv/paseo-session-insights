@@ -156,7 +156,7 @@ test("manual refresh immediately starts one read even just after an automatic re
   }
 });
 
-test("an idle session keeps its reading and recovers if RPC fails just after foregrounding", async ({ mock }) => {
+test("an idle session publishes RPC failures and recovers with a fresh reading", async ({ mock }) => {
   mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
   let calls = 0;
   const session = createSession(async () => {
@@ -177,10 +177,10 @@ test("an idle session keeps its reading and recovers if RPC fails just after for
     session.setForeground(true);
     await tick();
     assert.equal(calls, 2);
-    assert.equal(session.current().metrics.input.observedAt, 1_000);
+    assert.deepEqual(session.current(), emptySnapshot("error"));
     await tick(2_000);
     assert.equal(calls, 3);
-    assert.equal(session.current().metrics.input.observedAt, 1_000);
+    assert.deepEqual(session.current(), emptySnapshot("error"));
     await tick(4_000);
     assert.equal(calls, 4);
     assert.equal(session.current().metrics.input.observedAt, 12_000);
@@ -188,6 +188,42 @@ test("an idle session keeps its reading and recovers if RPC fails just after for
     assert.equal(calls, 4);
   } finally {
     detach();
+    session.dispose();
+  }
+});
+
+test("failed and throttled refreshes replace old ready values, and relinking reads a new generation", async () => {
+  let response = fixtureSnapshot(1);
+  const late = deferred<typeof response>();
+  let readLate = false;
+  const session = createSession(() => readLate ? late.promise : Promise.resolve(response));
+  try {
+    await session.refresh();
+    assert.equal(session.current().metrics.input.state, "ready");
+    for (const state of ["error", "rate-limited", "unlinked"] as const) {
+      response = emptySnapshot(state);
+      await session.refresh();
+      assert.deepEqual(session.current(), response);
+      response = fixtureSnapshot(2);
+      await session.refresh();
+      assert.equal(session.current().metrics.input.observedAt, 2);
+    }
+
+    readLate = true;
+    const previous = session.refresh();
+    await Promise.resolve();
+    session.invalidate();
+    assert.deepEqual(session.current(), emptySnapshot("loading"));
+    readLate = false;
+    response = emptySnapshot("unlinked");
+    await session.refresh();
+    session.invalidate();
+    response = fixtureSnapshot(3);
+    await session.refresh();
+    late.resolve(fixtureSnapshot(1));
+    await previous;
+    assert.equal(session.current().metrics.input.observedAt, 3);
+  } finally {
     session.dispose();
   }
 });
@@ -343,6 +379,32 @@ test("a workspace mismatch yields no reads and independent hosts do not share re
     ...target, serverId, workspaceRoot: "/fixture", threadId: "t",
   }))));
   assert.deepEqual(snapshots.map(s => s.metrics.input.observedAt), [1, 2]);
+});
+
+test("daemon saturation is explicit and recovers after active reads finish", async () => {
+  const pending = deferred<ReturnType<typeof fixtureSnapshot>>();
+  let calls = 0;
+  const handler = createSnapshotHandler(async () => {
+    calls++;
+    return pending.promise;
+  });
+  const resolve = async (target: { workspaceId: string; agentId: string }): Promise<Subject> => ({
+    ...target, serverId: "s", workspaceRoot: "/fixture", threadId: target.agentId,
+  });
+  try {
+    const active = Array.from({ length: 8 }, (_, i) =>
+      handler.read({ workspaceId: "w", agentId: `a${i}` }, resolve));
+    await Promise.resolve();
+    const target = { workspaceId: "w", agentId: "next" };
+    assert.deepEqual(await handler.read(target, resolve), emptySnapshot("rate-limited"));
+    assert.equal(calls, 8);
+    pending.resolve(fixtureSnapshot(1));
+    await Promise.all(active);
+    assert.equal((await handler.read(target, resolve)).metrics.input.observedAt, 1);
+    assert.equal(calls, 9);
+  } finally {
+    handler.stop();
+  }
 });
 
 test("a cleaned-up client does not dispatch an already queued refresh", async () => {

@@ -40,8 +40,8 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
     }, Math.min(2_147_483_647, Math.max(0, due - clock())));
   }
 
-  function failed(snapshot: Snapshot, unlinked = false) {
-    if (unlinked || metricIds.every(id => !("value" in current.metrics[id]))) current = snapshot;
+  function failed(snapshot: Snapshot) {
+    current = snapshot;
     continuing = false;
     failures++;
     nextReadAt = clock() + (retryDelays[failures - 1] ?? refreshInterval);
@@ -71,7 +71,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
       const state = snapshot.metrics.input.state;
       if ((state === "error" || state === "unlinked" || state === "rate-limited") &&
           metricIds.every(id => snapshot.metrics[id].state === state && !("value" in snapshot.metrics[id]))) {
-        failed(snapshot, state === "unlinked");
+        failed(snapshot);
         return;
       }
       failures = 0;
