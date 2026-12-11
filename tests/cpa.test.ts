@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { accountRpc } from "../shared/account.ts";
+import { createAccountReader } from "../server/cpa.ts";
+
+const binding = "a".repeat(64);
+const now = Date.parse("2026-12-11T15:59:50Z");
+const fixture = {
+  binding, snapshot: {
+    day: "2026-12-11", observedAt: now, plan: "plus",
+    quota: { used: 12.5, resetAt: (now + 120_000) / 1000 },
+    subscription: "2026-12-31T00:00:00Z",
+    today: { tokens: 40, requests: 2, lastSeen: now - 1000 },
+  },
+};
+
+test("shares simultaneous account reads without starting SSH for a status probe", async () => {
+  const calls: boolean[] = [];
+  const read = createAccountReader(async status => {
+    calls.push(status);
+    return JSON.stringify(status ? { binding } : fixture);
+  }, () => now);
+  const signal = new AbortController().signal;
+  assert.deepEqual(await read(signal, true), { binding, state: "available" });
+  const [a, b] = await Promise.all([read(signal), read(signal)]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(calls, [true, false]);
+  const data = accountRpc.output.parse(a);
+  assert(data.state === "enabled");
+  assert.equal(data.plan, "Plus");
+  assert.deepEqual(data.today.data, { tokens: 40, requests: 2, cache: null });
+  assert.equal(data.week.data, undefined);
+  assert.equal(data.quota.data?.window?.used, 12.5);
+});
+
+test("clears previous day and rejects expired, invalid or unauthorized account data", async () => {
+  let time = now;
+  let payload = JSON.stringify(fixture);
+  const reader = createAccountReader(async () => payload, () => time);
+  const signal = new AbortController().signal;
+  time += 15_000;
+  const nextDay = await reader(signal);
+  assert(nextDay.state === "enabled" && nextDay.today.state === "stale" && !nextDay.today.data);
+  time += 60_000;
+  assert.deepEqual(await reader(signal), { state: "error" });
+  time = now;
+  payload = JSON.stringify({ ...fixture, snapshot: { ...fixture.snapshot, accessToken: "unexpected" } });
+  assert.deepEqual(await reader(signal), { state: "error" });
+  payload = JSON.stringify({ state: "missing-key" });
+  assert.deepEqual(await reader(signal), { state: "missing-key" });
+});

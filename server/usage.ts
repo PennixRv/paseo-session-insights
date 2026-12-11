@@ -58,7 +58,7 @@ function units(amount: string): bigint {
   return BigInt(whole + fraction.padEnd(12, "0"));
 }
 
-export function projectGateway(raw: unknown, threadId: string, observedAt: number, source: "cchp" | "sub2api"): Projection {
+export function projectGateway(raw: unknown, threadId: string, observedAt: number, source: "cchp"): Projection {
   const data = ledger.parse(raw);
   if ([...data.requests, ...data.charges].some(row => row.threadId !== threadId)) throw new Error("Gateway thread mismatch");
   const candidates = data.requests.filter(row => row.streaming);

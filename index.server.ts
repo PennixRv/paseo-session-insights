@@ -5,7 +5,7 @@ import { readCodex } from "./server/codex.ts";
 import { fixtureSnapshot } from "./server/fixture.ts";
 import { createSnapshotHandler } from "./server/snapshot.ts";
 import { readProgress, readTeamwork, runTrellis } from "./server/workflow.ts";
-import { createAccountReader } from "./server/sub2api.ts";
+import { createAccountReader } from "./server/cpa.ts";
 import { accountRpc, type AccountSnapshot } from "./shared/account.ts";
 
 export default function contribute(server: PluginServerContext) {
@@ -70,7 +70,7 @@ export default function contribute(server: PluginServerContext) {
       workspaceRoot: value.project?.checkout.worktreeRoot ?? value.project?.checkout.mainRepoRoot ??
         value.project?.checkout.cwd ?? null,
     };
-  }));
+  }, paseo));
   return () => {
     lifetime.abort();
     handler.stop();

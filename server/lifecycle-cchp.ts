@@ -14,14 +14,14 @@ type GatewayConfig = z.infer<typeof configSchema>;
 const run = promisify(execFile);
 
 const paseoHome = () => resolve(process.env.PASEO_HOME || join(homedir(), ".paseo"));
-export async function runLifecycle(args: string[], signal: AbortSignal, maxBuffer: number) {
+export async function runLifecycle(args: string[], signal: AbortSignal, maxBuffer: number, timeout = 2000) {
   const config = process.env.PASEO_SESSION_INSIGHTS_LIFECYCLE_CONFIG;
   if (config) {
     if (!isAbsolute(config)) throw new Error("Lifecycle config must be absolute");
     args.push("--config", config);
   }
   return (await run(join(homedir(), ".local", "bin", "pennix"), args, {
-    signal, timeout: 2000, maxBuffer,
+    signal, timeout, maxBuffer,
   })).stdout;
 }
 

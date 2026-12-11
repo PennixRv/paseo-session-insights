@@ -14,7 +14,7 @@ const slot = <T extends z.ZodType>(data: T) => z.object({
   data: data.optional(),
 });
 const stats = z.object({
-  tokens: count, cost: amount, requests: count, cache: percent.nullable(),
+  tokens: count, cost: amount.optional(), requests: count, cache: percent.nullable(),
 });
 export const accountRpc = defineRpc({
   name: "insights.account",
@@ -26,6 +26,8 @@ export const accountRpc = defineRpc({
       state: z.literal("enabled"),
       binding,
       plan: accountPlan.optional(),
+      observedAt: count.optional(),
+      quotaObservedAt: count.optional(),
       quota: slot(z.object({
         window: z.object({ used: percent, resetAt: count }).nullable(),
         cards: z.object({ count, earliest: z.union([date, timestamp]).nullable(), incomplete: z.boolean() }).nullable(),

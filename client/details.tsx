@@ -7,7 +7,7 @@ import { detailGroups, labels, type Metric, type MetricSource } from "../shared/
 import type { InsightSession } from "./session.ts";
 
 const sourceLabels: Record<MetricSource, string> = {
-  codex: "Codex 本地", cchp: "CCHP", sub2api: "sub2api", trellis: "Trellis", teamwork: "Teamwork", fixture: "演示数据",
+  codex: "Codex 本地", cchp: "CCHP", trellis: "Trellis", teamwork: "Teamwork", fixture: "演示数据",
 };
 
 function timeText(stamp: number): string {

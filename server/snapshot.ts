@@ -13,30 +13,51 @@ function key(subject: Subject): string {
 }
 
 export function createSnapshotHandler(readSources: ReadSources) {
-  const active = new Map<string, Promise<Snapshot>>();
+  const scopes = new WeakMap<object, {
+    resolving: Map<string, Promise<Subject | null>>;
+    active: Map<string, Promise<Snapshot>>;
+  }>();
+  let activeCount = 0;
   let stopped = false;
   return {
     stop() {
       stopped = true;
-      active.clear();
     },
-    async read(target: Target, resolve: ResolveSubject): Promise<Snapshot> {
+    async read(target: Target, resolve: ResolveSubject, scope: object = resolve): Promise<Snapshot> {
       if (stopped) return emptySnapshot("error");
       try {
-        const initial = await resolve(target);
+        let state = scopes.get(scope);
+        if (!state) {
+          state = { resolving: new Map(), active: new Map() };
+          scopes.set(scope, state);
+        }
+        const { resolving, active } = state;
+        const targetId = JSON.stringify([target.workspaceId, target.agentId]);
+        let pending = resolving.get(targetId);
+        if (!pending) {
+          pending = resolve(target).finally(() => resolving.delete(targetId));
+          resolving.set(targetId, pending);
+        }
+        const initial = await pending;
         if (!initial) return emptySnapshot("unlinked");
         if (stopped) return emptySnapshot("error");
         const id = key(initial);
         let promise = active.get(id);
         if (!promise) {
-          if (active.size >= 8) return emptySnapshot("rate-limited");
-          promise = readSources(initial).then(value => snapshotSchema.parse(value))
-            .finally(() => active.delete(id));
+          if (activeCount >= 8) return emptySnapshot("rate-limited");
+          promise = readSources(initial).then(async value => {
+            const result = snapshotSchema.parse(value);
+            if (stopped) return emptySnapshot("unlinked");
+            const final = await resolve(target);
+            return !stopped && final && id === key(final) ? result : emptySnapshot("unlinked");
+          }).finally(() => {
+            active.delete(id);
+            activeCount--;
+          });
+          activeCount++;
           active.set(id, promise);
         }
-        const result = await promise;
-        const final = await resolve(target);
-        return !stopped && final && id === key(final) ? result : emptySnapshot("unlinked");
+        return await promise;
       } catch {
         return emptySnapshot("error");
       }

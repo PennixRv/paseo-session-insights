@@ -27,7 +27,7 @@ export const moneySchema = z.object({
   currency: z.string().regex(/^(?:[A-Z]{3}|CRED)$/),
   amount: z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,12})?$/),
 });
-const sources = z.enum(["codex", "cchp", "sub2api", "trellis", "teamwork", "fixture"]);
+const sources = z.enum(["codex", "cchp", "trellis", "teamwork", "fixture"]);
 const unavailable = z.enum([
   "loading", "waiting", "no-records", "unsupported", "unlinked", "forbidden", "error", "rate-limited",
 ]);
