@@ -61,6 +61,8 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
   }
   const window = snapshot?.quota.data?.window;
   const cards = snapshot?.quota.data?.cards;
+  const showCardExpiry = (cards?.count ?? 0) > 0;
+  const stackExpiryCell = width > 0 && width / fontScale < 275;
   const percent = window ? `${Number(window.used.toFixed(2))}%` : unavailable;
   const sectionLabels = ["额度", "订阅到期", "今日", "七日"];
   const notices = snapshot ? [snapshot.quota, snapshot.subscription, snapshot.today, snapshot.week].flatMap(({ state }, index) =>
@@ -73,6 +75,14 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
         flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 5 }}>
       <Text style={{ ...ink, flexShrink: 1 }}>{label}</Text>
       <Text style={numeric}>{value}</Text>
+    </View>
+  );
+  const expiry = (label: string, date?: string | null, spokenLabel = label) => (
+    <View accessible accessibilityLabel={`${spokenLabel}，${date ?? unavailable}`}
+      style={{ flex: 1, minWidth: 0, gap: 3, justifyContent: "space-between",
+        flexDirection: stackExpiryCell ? "column" : "row", alignItems: stackExpiryCell ? "flex-start" : "baseline" }}>
+      <Text style={ink}>{label}</Text>
+      <Text style={numeric}>{formatAccountTime(date)}</Text>
     </View>
   );
   const row = (label: string, current: string, history: string, header = false) => {
@@ -105,10 +115,12 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
         {pair("额度重置", formatAccountTime(window?.resetAt))}
         {pair("重置卡", cards ? `${cards.count} 张` : unavailable)}
       </View>
-      <View style={pairStyle}>
-        {cards && cards.count > 0 && pair("重置卡最早到期", formatAccountTime(cards.earliest))}
-        {pair("订阅到期", formatAccountTime(snapshot?.subscription.data), snapshot?.subscription.data ?? unavailable)}
-      </View>
+      {showCardExpiry ? (
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {expiry("订阅到期", snapshot?.subscription.data)}
+          {expiry("最早到期", cards?.earliest, "重置卡最早到期")}
+        </View>
+      ) : pair("订阅到期", formatAccountTime(snapshot?.subscription.data), snapshot?.subscription.data ?? unavailable, true)}
       {row("指标", "今日", "七日", true)}
       {rows.map(([label, current, history]) => row(label, current, history))}
       {(reserveLayout || notices.length > 0) && <Text style={note} accessibilityLiveRegion="polite"
