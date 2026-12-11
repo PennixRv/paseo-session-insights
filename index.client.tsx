@@ -5,6 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import { AccountMetrics, useAccount } from "./client/account.tsx";
 import { accountCache } from "./client/account-state.ts";
 import { findFocusedAgent } from "./client/focus.ts";
+import { installDelegation } from "./client/delegation.tsx";
 import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
 import { insightsRpc, type Target } from "./shared/metrics.ts";
@@ -12,6 +13,7 @@ import { accountRpc, accountTitle } from "./shared/account.ts";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
+  const delegation = typeof client.addComposerPill === "function" ? installDelegation(client) : null;
   const entries = new Map<string, Target & {
     session: InsightSession; runtimeId: string | null;
   }>();
@@ -96,6 +98,7 @@ export default function contribute(client: PluginClientContext) {
     Component: Footer,
   });
   const remove = (id: string) => {
+    delegation?.remove(id);
     entries.get(id)?.session.dispose();
     entries.delete(id);
   };
@@ -124,6 +127,7 @@ export default function contribute(client: PluginClientContext) {
     const session = createSession(() => client.rpc(insightsRpc, target));
     session.setRunning(running);
     entries.set(agent.id, { ...target, session, runtimeId });
+    delegation?.add(target.workspaceId, target.agentId);
   };
 
   void client.paseo.agents.list({ subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {
@@ -150,6 +154,7 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     lifetime.abort();
     accountView.dispose();
+    delegation?.dispose();
     unregisterFooter();
     for (const id of entries.keys()) remove(id);
     notify();
