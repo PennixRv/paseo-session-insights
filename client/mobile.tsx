@@ -1,4 +1,4 @@
-import { useAgent, useHosts, useWorkspace, type PluginClientContext, type PluginHostProps } from "@getpaseo/plugin/client";
+import { defineTranslations, useAgent, useHosts, useWorkspace, type PluginClientContext, type PluginHostProps } from "@getpaseo/plugin/client";
 import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
 import { Platform, Text, View } from "react-native";
@@ -31,11 +31,10 @@ export function installMobileInsights(
     };
   }
 
-  function Summary(props: PluginHostProps & Target & { refreshAccount?: boolean }) {
+  function Summary(props: PluginHostProps & Target) {
     const { entry, name } = useEntry(props);
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
-    const account = useAccount(accountView, true, !!entry && props.refreshAccount === true &&
-      (online === undefined || online === "online"));
+    const account = useAccount(accountView, true, !!entry && (online === undefined || online === "online"));
     if (!entry) return <Text style={{ color: props.theme.colors.foregroundMuted }}>当前会话已不可用</Text>;
     return <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16, gap: 8 }}>
       {account?.state !== "disabled" && <View style={{ padding: 8, gap: 5, borderBottomWidth: 1,
@@ -49,9 +48,11 @@ export function installMobileInsights(
   }
 
   if (typeof client.addComposerPillItem === "function" && typeof ComposerPill === "function") {
+    // Paseo requires a contribution title; an empty translation omits the sheet header.
+    const messages = defineTranslations({ resources: { en: { sheetTitle: "" } } });
     const dispose = client.addComposerPillItem({
       id: "session-insights",
-      title,
+      title: messages.message("sheetTitle"),
       Component: props => {
         const { entry } = useEntry(props);
         return entry ? <LivePill {...props} session={entry.session}
@@ -62,8 +63,7 @@ export function installMobileInsights(
     function LivePill({ session, host, open }: PluginHostProps & { session: InsightSession; open: () => void }) {
       const snapshot = useSessionMetrics(session, host.id);
       const online = useHosts().find(({ serverId }) => serverId === host.id)?.status;
-      const account = useAccount(accountView, true, online === undefined || online === "online");
-      const text = online !== undefined && online !== "online" ? { label: "指标", title } : pillLabel(account, snapshot);
+      const text = online !== undefined && online !== "online" ? { label: "指标", title } : pillLabel(snapshot);
       return <ComposerPill icon={icon} {...text} onPress={open} />;
     }
 
@@ -77,8 +77,8 @@ export function installMobileInsights(
     add(target: Target) {
       const { remove } = client.addComposerPill({
         ...target, id: "session-insights",
-        button: { title, label: "指标", icon,
-          behavior: { kind: "popover", Content: props => <Summary {...props} {...target} refreshAccount /> } },
+        button: { title: "指标", icon,
+          behavior: { kind: "popover", Content: props => <Summary {...props} {...target} /> } },
       });
       legacy.set(target.agentId, remove);
     },
