@@ -42,7 +42,7 @@ CPA 账号区通过支持 `--source cpa` 的 Pennix Lifecycle，读取 NAS 限�
 Codex 本地适配以 `threads` 索引和活动 JSONL 会话为基线。压缩历史分批读取，读取进度保存在 daemon 内存中。长日志在首次打开或 daemon 重启后可能需要多次刷新才能核对完整。Teamwork 按当前 Codex 会话的精确 owner 查询各项目及全局频道，Trellis 任务计数仍以当前工作区为准。
 
 在支持输入框胶囊的客户端，当前 Trellis 主控有正式 Paseo 委派时，输入框上方会显示「委派」。
-点开可查看工作包进展及记录位置，并跳到匹配的 Paseo 会话。对已集成并核销的工作包，可在
+点开可查看工作包进展、候选提交和验收证据摘要，并跳到匹配的 Paseo 会话。对已集成并核销的工作包，可在
 对应行请求归档会话；历史与工作区保留。有待处理输入、会话已被复用或绑定变化时不能归档。
 该功能需要支持 `trellis task delegation` 的 Trellis CLI 和同组 Paseo adapter。
 

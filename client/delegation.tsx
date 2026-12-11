@@ -57,7 +57,16 @@ export function installDelegation(client: PluginClientContext) {
         <Text accessibilityRole="header" style={{ color: colors.foreground, fontSize: 15 }}>{row.title}</Text>
         <Text style={{ color: colors.foregroundMuted, fontSize: 14 }}>{labels[row.stage]}{row.archived ? " · 会话已归档" : ""}</Text>
         {details ? action("查看工作包", () => details(row.task)) : <>
-          <Text selectable style={{ color: colors.foregroundMuted, fontSize: 14 }}>{row.evidence}</Text>
+          {row.review ? <View style={{ gap: 4, paddingVertical: 6 }}>
+            <Text accessibilityRole="header" style={{ color: colors.foreground, fontSize: 14 }}>交付证据</Text>
+            {row.review.headCommit ? <Text selectable style={{ color: colors.foregroundMuted, fontSize: 14 }}>
+              提交：{row.review.headCommit}
+            </Text> : null}
+            <Text style={{ color: colors.foregroundMuted, fontSize: 14 }}>
+              {row.review.checks} 项检查记录 · {row.review.limitations} 项限制 · {row.review.remaining} 项未结
+            </Text>
+          </View> : null}
+          <Text selectable style={{ color: colors.foregroundMuted, fontSize: 14 }}>任务记录：{row.evidence}</Text>
           {"navigation" in props && props.navigation && row.agentId && !row.archived
             ? action("打开会话", () => props.navigation?.openAgent({ agentId: row.agentId!, serverId: props.host.id })) : null}
         </>}
