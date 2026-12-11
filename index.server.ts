@@ -1,4 +1,4 @@
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { emptySnapshot, insightsRpc } from "./shared/metrics.ts";
 import { createLifecycleCchpReader, createLifecycleLocalReader } from "./server/lifecycle-cchp.ts";
 import { readCodex } from "./server/codex.ts";
@@ -8,7 +8,6 @@ import { readProgress, readTeamwork, runTrellis } from "./server/workflow.ts";
 import { createAccountReader } from "./server/cpa.ts";
 import { accountRpc, type AccountSnapshot } from "./shared/account.ts";
 import { delegationArchive, delegationProjection, delegationRead } from "./shared/delegation.ts";
-import type { PaseoApi } from "@getpaseo/client";
 
 export default function contribute(server: PluginServerContext) {
   const fixture = process.env.PASEO_SESSION_INSIGHTS_FIXTURE === "1";
@@ -28,7 +27,7 @@ export default function contribute(server: PluginServerContext) {
   } : fixture ? { state: "available", binding: fixtureBinding } : readAccount(lifetime.signal, statusOnly));
   const progress = new Map<string, { expires: number; read: ReturnType<typeof readProgress> }>();
   const run: Parameters<typeof readProgress>[1] = (args, cwd, timeout) => runTrellis(args, cwd, timeout, lifetime.signal);
-  async function delegateTarget(paseo: PaseoApi, target: { agentId: string; workspaceId: string }) {
+  async function delegateTarget(paseo: PluginHandlerContext["paseo"], target: { agentId: string; workspaceId: string }) {
     const handle = paseo.agents.ref(target.agentId);
     const state = await handle.refresh();
     const agent = state?.agent;
