@@ -13,28 +13,14 @@ const shortLabels = {
   working: "执行", idle: "空闲", error: "出错", ended: labels.ended,
 } satisfies Record<MetricId, string>;
 
-export function SidebarMetrics({
-  theme, layout, host, session, title, codexSessionId, trailing, visible = true,
-}: Pick<PluginSidebarItemProps, "theme" | "layout" | "host"> & {
-  session: InsightSession; title: string | null; codexSessionId: string | null; trailing?: ReactNode; visible?: boolean;
-}) {
+export function useSessionMetrics(session: InsightSession, hostId: string, visible = true) {
   const snapshot = useSyncExternalStore(session.subscribe, session.current);
-  const connection = useHosts().find(({ serverId }) => serverId === host.id)?.status;
-  const [open, setOpen] = useState(false);
-  const { accent, border, foreground, foregroundMuted } = theme.colors;
-  const metricSize = 14;
-  const metricInk = { color: foreground, opacity: 0.82 };
-  const columnGap = layout.compact ? 28 : 20;
-  const compact = layout.compact || layout.platform !== "web";
-  const detailsSize = { width: compact ? 48 : 36, height: compact ? 48 : 32 };
+  const connection = useHosts().find(({ serverId }) => serverId === hostId)?.status;
   useEffect(() => {
     session.setConnected(connection === undefined || connection === "online");
   }, [session, connection]);
   useEffect(() => {
-    if (!visible) {
-      setOpen(false);
-      return;
-    }
+    if (!visible) return;
     session.setForeground(AppState.currentState === "active" || AppState.currentState === null);
     const detach = session.attach();
     const subscription = AppState.addEventListener("change", state => session.setForeground(state === "active"));
@@ -43,6 +29,24 @@ export function SidebarMetrics({
       detach();
     };
   }, [session, visible]);
+  return snapshot;
+}
+
+export function SidebarMetrics({
+  theme, layout, host, session, title, codexSessionId, trailing, visible = true, showDetails = true,
+}: Pick<PluginSidebarItemProps, "theme" | "layout" | "host"> & {
+  session: InsightSession; title: string | null; codexSessionId: string | null; trailing?: ReactNode;
+  visible?: boolean; showDetails?: boolean;
+}) {
+  const snapshot = useSessionMetrics(session, host.id, visible);
+  const [open, setOpen] = useState(false);
+  const { accent, border, foreground, foregroundMuted } = theme.colors;
+  const metricSize = 14;
+  const metricInk = { color: foreground, opacity: 0.82 };
+  const columnGap = layout.compact ? 28 : 20;
+  const compact = layout.compact || layout.platform !== "web";
+  const detailsSize = { width: compact ? 48 : 36, height: compact ? 48 : 32 };
+  useEffect(() => { if (!visible) setOpen(false); }, [visible]);
   const status = [
     snapshot.fixture ? "演示数据" : "",
     ...detailGroups.flatMap(group => group.ids).flatMap(id => {
@@ -73,13 +77,13 @@ export function SidebarMetrics({
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Text testID="insights-sidebar-title" accessibilityRole="header" numberOfLines={1}
           style={{ flex: 1, minWidth: 0, color: foreground, fontSize: 15, fontWeight: "400" }}>{title}</Text>
-        <View style={{ flexDirection: "row", alignItems: "center" }}>
+        {showDetails && <View style={{ flexDirection: "row", alignItems: "center" }}>
           {visible ? <Pressable testID="insights-sidebar-details" accessibilityRole="button" accessibilityLabel="会话详情"
             onPress={() => setOpen(true)} style={{ ...detailsSize, alignItems: "center", justifyContent: "center" }}>
             <Icon name="List" size={18} color={accent} />
           </Pressable> : <View style={detailsSize} />}
           {trailing}
-        </View>
+        </View>}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         {sessionRows.map((id, index) => (
@@ -101,7 +105,7 @@ export function SidebarMetrics({
         ))}
       </View>
       {!!status && <Text style={{ color: foregroundMuted, fontSize: 11 }}>{status}</Text>}
-      {open && visible && <Modal title="会话指标" open onOpenChange={next => {
+      {showDetails && open && visible && <Modal title="会话指标" open onOpenChange={next => {
         if (!next) session.stopBilling();
         setOpen(next);
       }}>

@@ -6,6 +6,7 @@ import { AccountMetrics, useAccount } from "./client/account.tsx";
 import { accountCache } from "./client/account-state.ts";
 import { findFocusedAgent } from "./client/focus.ts";
 import { installDelegation } from "./client/delegation.tsx";
+import { installMobileInsights } from "./client/mobile.tsx";
 import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
 import { insightsRpc, type Target } from "./shared/metrics.ts";
@@ -25,6 +26,7 @@ export default function contribute(client: PluginClientContext) {
     return () => { listeners.delete(listener); };
   };
   const notify = () => { for (const listener of listeners) listener(); };
+  const mobile = installMobileInsights(client, accountView, entries, subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
     const showAccount = useSyncExternalStore(accountView.subscribe, () => accountView.showAccount);
@@ -92,13 +94,14 @@ export default function contribute(client: PluginClientContext) {
     </>;
   }
 
-  const unregisterFooter = client.addSidebarFooterItem({
+  const unregisterFooter = mobile ? null : client.addSidebarFooterItem({
     id: "session-insights",
     title: "会话指标",
     Component: Footer,
   });
   const remove = (id: string) => {
     delegation?.remove(id);
+    mobile?.remove?.(id);
     entries.get(id)?.session.dispose();
     entries.delete(id);
   };
@@ -127,6 +130,7 @@ export default function contribute(client: PluginClientContext) {
     const session = createSession(() => client.rpc(insightsRpc, target));
     session.setRunning(running);
     entries.set(agent.id, { ...target, session, runtimeId });
+    mobile?.add?.(target);
     delegation?.add(target.workspaceId, target.agentId);
   };
 
@@ -155,8 +159,9 @@ export default function contribute(client: PluginClientContext) {
     lifetime.abort();
     accountView.dispose();
     delegation?.dispose();
-    unregisterFooter();
+    unregisterFooter?.();
     for (const id of entries.keys()) remove(id);
+    mobile?.dispose();
     notify();
     listeners.clear();
   };

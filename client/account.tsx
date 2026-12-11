@@ -5,9 +5,10 @@ import type { AccountSnapshot } from "../shared/account.ts";
 import { formatAccountTime, formatMetric } from "../shared/format.ts";
 import type { AccountView } from "./account-state.ts";
 
-export function useAccount(view: AccountView, visible: boolean) {
+export function useAccount(view: AccountView, visible: boolean, enabled = true) {
   const reading = useSyncExternalStore(view.subscribe, view.snapshot);
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let pending = false;
     let foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
@@ -33,7 +34,7 @@ export function useAccount(view: AccountView, visible: boolean) {
       clearTimeout(timer);
       subscription.remove();
     };
-  }, [view, visible]);
+  }, [view, visible, enabled]);
   return reading;
 }
 
