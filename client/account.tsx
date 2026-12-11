@@ -39,13 +39,13 @@ export function useAccount(view: AccountView, visible: boolean) {
 
 const unavailable = "—";
 
-export function AccountMetrics({ reading, theme, layout, reserveLayout = false }: Pick<PluginSidebarItemProps, "theme" | "layout"> & {
+export function AccountMetrics({ reading, theme, reserveLayout = false }: Pick<PluginSidebarItemProps, "theme"> & {
   reading: AccountSnapshot | undefined;
   reserveLayout?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const stacked = (width > 0 && width / fontScale < 290);
+  const stackCell = width > 0 && width / fontScale < 275;
   const { foreground, foregroundMuted, border, statusSuccess } = theme.colors;
   const ink = { color: foreground, opacity: 0.82, fontSize: 14, fontWeight: "400" as const };
   const numeric = { ...ink, fontVariant: ["tabular-nums" as const], textAlign: "right" as const };
@@ -61,30 +61,23 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
   }
   const window = snapshot?.quota.data?.window;
   const cards = snapshot?.quota.data?.cards;
-  const showCardExpiry = (cards?.count ?? 0) > 0;
-  const stackExpiryCell = width > 0 && width / fontScale < 275;
   const percent = window ? `${Number(window.used.toFixed(2))}%` : unavailable;
   const sectionLabels = ["额度", "订阅到期", "今日", "七日"];
   const notices = snapshot ? [snapshot.quota, snapshot.subscription, snapshot.today, snapshot.week].flatMap(({ state }, index) =>
     state === "ready" ? [] : [`${sectionLabels[index]}${state === "stale" ? "已过期" : state === "rate-limited" ? "暂受限流" : "暂不可读"}`])
     : [waiting];
   if (cards?.incomplete) notices.push("重置卡到期信息不完整");
-  const pair = (label: string, value: string, description = value, fullWidth = false) => (
-    <View key={label} accessible accessibilityLabel={`${label}，${description}`}
-      style={{ flex: fullWidth || stacked ? undefined : 1, flexShrink: 0, minWidth: 0,
-        flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 5 }}>
-      <Text style={{ ...ink, flexShrink: 1 }}>{label}</Text>
-      <Text style={numeric}>{value}</Text>
-    </View>
-  );
-  const expiry = (label: string, date?: string | null, spokenLabel = label) => (
-    <View accessible accessibilityLabel={`${spokenLabel}，${date ?? unavailable}`}
-      style={{ flex: 1, minWidth: 0, gap: 3, justifyContent: "space-between",
-        flexDirection: stackExpiryCell ? "column" : "row", alignItems: stackExpiryCell ? "flex-start" : "baseline" }}>
-      <Text style={ink}>{label}</Text>
-      <Text style={numeric}>{formatAccountTime(date)}</Text>
-    </View>
-  );
+  const pair = (label: string, value: string, description = `${label}，${value}`, fullWidth = false) => {
+    const vertical = stackCell && !fullWidth;
+    return (
+      <View accessible accessibilityLabel={description}
+        style={{ flex: fullWidth ? undefined : 1, minWidth: 0, gap: 3, justifyContent: "space-between",
+          flexDirection: vertical ? "column" : "row", alignItems: vertical ? "flex-start" : "baseline" }}>
+        <Text style={{ ...ink, flexShrink: 1 }}>{label}</Text>
+        <Text style={numeric}>{value}</Text>
+      </View>
+    );
+  };
   const row = (label: string, current: string, history: string, header = false) => {
     const opacity = header ? 0.94 : ink.opacity;
     return (
@@ -103,8 +96,7 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
     ["请求数", ...usage.map(v => v ? v.requests.toLocaleString("en-US") : unavailable)],
     ["输入缓存命中", ...usage.map(v => v?.cache == null ? unavailable : formatMetric("cache", { state: "ready", value: v.cache }))],
   ];
-  const columnGap = stacked ? 3 : layout.compact ? 28 : 20;
-  const pairStyle = { flexDirection: stacked ? "column" as const : "row" as const, gap: columnGap };
+  const pairStyle = { flexDirection: "row" as const, gap: 8 };
   return (
     <View testID="insights-account" onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ gap: 5 }}>
       {pair("七日额度", window ? `${percent} 已用` : unavailable, undefined, true)}
@@ -113,14 +105,14 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
       </View>
       <View style={pairStyle}>
         {pair("额度重置", formatAccountTime(window?.resetAt))}
-        {pair("重置卡", cards ? `${cards.count} 张` : unavailable)}
+        {pair("订阅到期", formatAccountTime(snapshot?.subscription.data), `订阅到期，${snapshot?.subscription.data ?? unavailable}`)}
       </View>
-      {showCardExpiry ? (
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          {expiry("订阅到期", snapshot?.subscription.data)}
-          {expiry("最早到期", cards?.earliest, "重置卡最早到期")}
+      {cards && cards.count > 0 && (
+        <View style={pairStyle}>
+          {pair("重置卡", `${cards.count} 张`)}
+          {pair("最早到期", formatAccountTime(cards.earliest), `重置卡最早到期，${cards.earliest ?? unavailable}`)}
         </View>
-      ) : pair("订阅到期", formatAccountTime(snapshot?.subscription.data), snapshot?.subscription.data ?? unavailable, true)}
+      )}
       {row("指标", "今日", "七日", true)}
       {rows.map(([label, current, history]) => row(label, current, history))}
       {(reserveLayout || notices.length > 0) && <Text style={note} accessibilityLiveRegion="polite"
