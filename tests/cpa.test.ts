@@ -9,8 +9,9 @@ const fixture = {
   binding, snapshot: {
     day: "2026-12-11", observedAt: now, plan: "plus",
     quota: { used: 12.5, resetAt: (now + 120_000) / 1000 },
+    cards: { count: 0, incomplete: false },
     subscription: "2026-12-31T00:00:00Z",
-    today: { tokens: 40, requests: 2, lastSeen: now - 1000 },
+    today: { tokens: 40, requests: 2, lastSeen: now - 1000, cache: 75 },
   },
 };
 
@@ -28,7 +29,8 @@ test("shares simultaneous account reads without starting SSH for a status probe"
   const data = accountRpc.output.parse(a);
   assert(data.state === "enabled");
   assert.equal(data.plan, "Plus");
-  assert.deepEqual(data.today.data, { tokens: 40, requests: 2, cache: null });
+  assert.deepEqual(data.today.data, { tokens: 40, requests: 2, cache: 75 });
+  assert.deepEqual(data.quota.data?.cards, { count: 0, incomplete: false, earliest: null });
   assert.equal(data.week.data, undefined);
   assert.equal(data.quota.data?.window?.used, 12.5);
 });

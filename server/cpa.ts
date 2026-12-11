@@ -5,11 +5,14 @@ import { count, type AccountSnapshot } from "../shared/account.ts";
 import { runLifecycle } from "./lifecycle-cchp.ts";
 
 const window = z.strictObject({ used: z.number().min(0).max(100), resetAt: count });
-const stats = z.strictObject({ tokens: count, requests: count, lastSeen: count });
+const stats = z.strictObject({ tokens: count, requests: count, lastSeen: count,
+  cache: z.number().min(0).max(100).optional() });
 const snapshot = z.strictObject({
   day: z.iso.date(), observedAt: count,
   plan: z.enum(["free", "go", "plus", "pro", "team", "business", "enterprise", "edu"]).optional(),
   quota: window.optional(), quotaObservedAt: count.optional(),
+  cards: z.strictObject({ count, incomplete: z.boolean(),
+    earliest: z.iso.datetime({ offset: true }).optional() }).optional(),
   subscription: z.iso.datetime({ offset: true }).optional(),
   today: stats.optional(), week: stats.optional(),
 });
@@ -48,14 +51,15 @@ export function createAccountReader(read = readLifecycle, clock = Date.now) {
       const sameDay = data.day === shanghai.format(now);
       const recent = (result: z.output<typeof stats> | undefined) => ({
         state: sameDay ? "ready" as const : "stale" as const,
-        data: sameDay && result ? { tokens: result.tokens, requests: result.requests, cache: null } : undefined,
+        data: sameDay && result ? { tokens: result.tokens, requests: result.requests, cache: result.cache ?? null } : undefined,
       });
       return {
         state: "enabled", binding: value.binding, observedAt: data.observedAt,
         quotaObservedAt: data.quotaObservedAt,
         plan: data.plan ? plans[data.plan] : undefined,
         quota: { state: "ready", data: {
-          window: data.quota && data.quota.resetAt * 1000 > now ? data.quota : null, cards: null,
+          window: data.quota && data.quota.resetAt * 1000 > now ? data.quota : null,
+          cards: data.cards ? { ...data.cards, earliest: data.cards.earliest ?? null } : null,
         } },
         subscription: { state: "ready", data: data.subscription ?? null },
         today: recent(data.today), week: recent(data.week),

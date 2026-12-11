@@ -60,11 +60,13 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
     </Text>;
   }
   const window = snapshot?.quota.data?.window;
+  const cards = snapshot?.quota.data?.cards;
   const percent = window ? `${Number(window.used.toFixed(2))}%` : unavailable;
   const sectionLabels = ["额度", "订阅到期", "今日", "七日"];
   const notices = snapshot ? [snapshot.quota, snapshot.subscription, snapshot.today, snapshot.week].flatMap(({ state }, index) =>
     state === "ready" ? [] : [`${sectionLabels[index]}${state === "stale" ? "已过期" : state === "rate-limited" ? "暂受限流" : "暂不可读"}`])
     : [waiting];
+  if (cards?.incomplete) notices.push("重置卡到期信息不完整");
   const pair = (label: string, value: string, description = value, fullWidth = false) => (
     <View key={label} accessible accessibilityLabel={`${label}，${description}`}
       style={{ flex: fullWidth || stacked ? undefined : 1, flexShrink: 0, minWidth: 0,
@@ -89,6 +91,7 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
   const rows = [
     ["Token 消耗", ...usage.map(v => v ? formatMetric("input", { state: "ready", value: v.tokens }, true) : unavailable)],
     ["请求数", ...usage.map(v => v ? v.requests.toLocaleString("en-US") : unavailable)],
+    ["输入缓存命中", ...usage.map(v => v?.cache == null ? unavailable : formatMetric("cache", { state: "ready", value: v.cache }))],
   ];
   const columnGap = stacked ? 3 : layout.compact ? 28 : 20;
   const pairStyle = { flexDirection: stacked ? "column" as const : "row" as const, gap: columnGap };
@@ -100,14 +103,14 @@ export function AccountMetrics({ reading, theme, layout, reserveLayout = false }
       </View>
       <View style={pairStyle}>
         {pair("额度重置", formatAccountTime(window?.resetAt))}
+        {pair("重置卡", cards ? `${cards.count} 张` : unavailable)}
+      </View>
+      <View style={pairStyle}>
+        {cards && cards.count > 0 && pair("重置卡最早到期", formatAccountTime(cards.earliest))}
         {pair("订阅到期", formatAccountTime(snapshot?.subscription.data), snapshot?.subscription.data ?? unavailable)}
       </View>
       {row("指标", "今日", "七日", true)}
       {rows.map(([label, current, history]) => row(label, current, history))}
-      {snapshot?.observedAt !== undefined && <Text style={note}>
-        CPA · 读取 {formatAccountTime(snapshot.observedAt / 1000)}
-        {window && snapshot.quotaObservedAt !== undefined ? ` · 额度采样 ${formatAccountTime(snapshot.quotaObservedAt / 1000)}` : ""}
-      </Text>}
       {(reserveLayout || notices.length > 0) && <Text style={note} accessibilityLiveRegion="polite"
         accessible={notices.length > 0}>{notices.join(" · ") || "\u00a0"}</Text>}
     </View>
