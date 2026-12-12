@@ -48,6 +48,17 @@ test("new CPA projection preserves a zero-count month and explicit revocation", 
   assert.deepEqual(await read(signal), { binding, state: "forbidden" });
 });
 
+test("CPA can omit all unverified usage windows without discarding verified quota", async () => {
+  const { today, ...withoutUsage } = fixture.snapshot;
+  const read = createAccountReader(async () => JSON.stringify({ binding, snapshot: withoutUsage }), () => now);
+  const value = accountRpc.output.parse(await read(new AbortController().signal));
+  assert(value.state === "enabled");
+  assert.equal(value.quota.data?.window?.used, 12.5);
+  assert.deepEqual([value.today, value.week, value.month], [
+    { state: "error", data: undefined }, { state: "error", data: undefined }, { state: "error", data: undefined },
+  ]);
+});
+
 test("clears previous day and rejects expired, invalid or unauthorized account data", async () => {
   let time = now;
   let payload = JSON.stringify(fixture);
