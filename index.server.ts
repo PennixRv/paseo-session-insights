@@ -7,7 +7,8 @@ import { createSnapshotHandler } from "./server/snapshot.ts";
 import { readProgress, readTeamwork, runTrellis } from "./server/workflow.ts";
 import { createAccountReader } from "./server/cpa.ts";
 import { accountRpc, type AccountSnapshot } from "./shared/account.ts";
-import { delegationArchive, delegationProjection, delegationRead } from "./shared/delegation.ts";
+import { delegationRead } from "./shared/delegation.ts";
+import { readDelegation } from "./server/delegation.ts";
 
 export default function contribute(server: PluginServerContext) {
   const fixture = process.env.PASEO_SESSION_INSIGHTS_FIXTURE === "1";
@@ -38,23 +39,12 @@ export default function contribute(server: PluginServerContext) {
     const thread = agent.runtimeInfo?.sessionId;
     const { serverId } = handle.address;
     if (!root || !thread || !serverId || agent.cwd !== root) return null;
-    return { root, args: ["task", "delegation", "--thread", thread, "--server-id", serverId] };
+    return { root, serverId, args: ["task", "delegation", "--thread", thread, "--server-id", serverId] };
   }
   server.handle(delegationRead, async (target, { paseo }) => {
     const scope = await delegateTarget(paseo, target);
     if (!scope) return { version: 1 as const, rows: [] };
-    return delegationProjection.parse(await run(scope.args, scope.root, 4000));
-  });
-  server.handle(delegationArchive, async (target, { paseo }) => {
-    // Paseo requires daemon.manage for plugin RPC; Trellis owns the exact
-    // attempt and locks archive against concurrent rebind/reuse.
-    const scope = await delegateTarget(paseo, target);
-    if (!scope) throw new Error("委派主控已变更");
-    const output = await run([...scope.args, "--task", target.task, "--archive", target.attempt], scope.root, 126_000);
-    if (!output || typeof output !== "object" || !("archived" in output) || output.archived !== true) {
-      throw new Error("归档结果尚未确认");
-    }
-    return { version: 1, archived: true } as const;
+    return readDelegation(await run(scope.args, scope.root, 4000), scope.serverId, paseo.agents);
   });
   function projectProgress(root: string) {
     const existing = progress.get(root);

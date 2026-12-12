@@ -1,8 +1,8 @@
 import type { PluginButtonContentProps, PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppState, Pressable, Text, View } from "react-native";
-import { delegationArchive, delegationRead, type DelegationRow } from "../shared/delegation.ts";
+import { delegationRead, type DelegationRow } from "../shared/delegation.ts";
 
 const labels: Record<DelegationRow["stage"], string> = {
   preparing: "准备中", pending: "等待接收", running: "执行中", blocked: "遇到阻塞",
@@ -19,40 +19,46 @@ export function installDelegation(client: PluginClientContext) {
     const colors = props.theme.colors;
     const [rows, setRows] = useState<DelegationRow[]>([]);
     const [status, setStatus] = useState("正在读取…");
-    const [confirm, setConfirm] = useState<Pick<DelegationRow, "task" | "attempt">>();
-    const [busy, setBusy] = useState(false);
     const [refresh, setRefresh] = useState(0);
+    const activeRead = useRef<AbortController | null>(null);
     useEffect(() => {
-      let stale = false;
+      const request = new AbortController();
+      activeRead.current = request;
       void read(workspaceId, agentId).then(reply => {
-        if (stale) return;
+        if (request.signal.aborted) return;
         setRows(reply.rows);
-        setConfirm(previous => previous && reply.rows.some(row => row.task === previous.task &&
-          row.attempt === previous.attempt && row.archiveable && !row.archived) ? previous : undefined);
         setStatus("");
-      }, () => { if (!stale) {
-        setConfirm(undefined);
+      }, () => { if (!request.signal.aborted) {
+        setRows([]);
         setStatus("暂无法读取委派，请重试。");
       } });
-      return () => { stale = true; };
+      return () => request.abort();
     }, [workspaceId, agentId, refresh]);
-    async function archive(row: DelegationRow) {
-      if (!row.attempt || busy || status || confirm?.task !== row.task || confirm.attempt !== row.attempt) return;
-      setBusy(true);
-      setConfirm(undefined);
+    async function openAgent(row: DelegationRow) {
+      const navigation = "navigation" in props && props.navigation;
+      const request = activeRead.current;
+      if (!navigation || !row.agentId || !request || request.signal.aborted) return;
       try {
-        await client.rpc(delegationArchive, { workspaceId, agentId, task: row.task, attempt: row.attempt });
-        setRows(previous => previous.map(item => item.task === row.task && item.attempt === row.attempt ?
-          { ...item, archived: true } : item));
-        setRefresh(previous => previous + 1);
+        const { rows } = await read(workspaceId, agentId);
+        if (request.signal.aborted) return;
+        setRows(rows);
+        const current = rows.find(item => item.task === row.task && item.attempt === row.attempt);
+        if (current?.agentId === row.agentId && current.workspaceId === row.workspaceId && !current.archived) {
+          navigation.openAgent({ agentId: row.agentId, serverId: props.host.id });
+        } else {
+          setStatus("会话绑定已变更，无法打开。");
+        }
       } catch {
-        setStatus("归档未确认，已保留会话。刷新后可重新核对。");
-      } finally { setBusy(false); }
+        if (!request.signal.aborted) {
+          setRows([]);
+          setStatus("暂无法核对会话绑定，请重试。");
+        }
+      }
     }
-    const action = (label: string, onPress: () => void, disabled = false) =>
-      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
+    const action = (label: string, onPress: () => void) =>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
         style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 4 }}>
-        <Text style={{ color: disabled ? colors.foregroundMuted : colors.accent, fontSize: 14 }}>{label}</Text>
+        <Text style={{ color: colors.accent, fontSize: 14 }}>{label}</Text>
       </Pressable>;
     const shown = selected ? rows.filter(row => row.task === selected) : rows;
     return <ScrollView style={{ maxHeight: props.layout.compact ? undefined : 400 }}
@@ -74,15 +80,10 @@ export function installDelegation(client: PluginClientContext) {
           </View> : null}
           <Text selectable style={{ color: colors.foregroundMuted, fontSize: 14 }}>任务记录：{row.evidence}</Text>
           {"navigation" in props && props.navigation && row.agentId && !row.archived
-            ? action("打开会话", () => props.navigation?.openAgent({ agentId: row.agentId!, serverId: props.host.id })) : null}
+            ? action("打开会话", () => { void openAgent(row); }) : null}
         </>}
-        {row.archiveable && !row.archived && (confirm?.task === row.task && confirm.attempt === row.attempt ? <View>
-          <Text style={{ color: colors.foreground }}>归档此会话？历史和工作区保留。</Text>
-          {action("确认归档", () => { void archive(row); }, busy)}
-          {action("取消", () => setConfirm(undefined))}
-        </View> : action("归档会话", () => setConfirm({ task: row.task, attempt: row.attempt }), busy || !!status))}
       </View>)}
-      {action("刷新", () => setRefresh(value => value + 1), busy)}
+      {action("刷新", () => setRefresh(value => value + 1))}
     </ScrollView>;
   }
 

@@ -16,7 +16,3 @@ export const delegationRow = z.object({
 export type DelegationRow = z.infer<typeof delegationRow>;
 export const delegationProjection = z.object({ version: z.literal(1), rows: z.array(delegationRow).max(128) });
 export const delegationRead = defineRpc({ name: "delegation.read", input: target, output: delegationProjection });
-export const delegationArchive = defineRpc({ name: "delegation.archive",
-  input: target.extend({ task: identity, attempt }),
-  output: z.object({ version: z.literal(1), archived: z.literal(true) }),
-});
