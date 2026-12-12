@@ -132,6 +132,27 @@ test("credentials lost on revalidation cannot reuse an old snapshot on reconnect
   assert.equal(reconnect.snapshot()?.state, "available");
 });
 
+test("one daemon's failed probe does not suppress another daemon's account refresh", async () => {
+  let now = 100;
+  const cache = createAccountCache(() => now);
+  const binding = "a".repeat(64);
+  const source = { ...account, binding };
+  let reads = 0;
+  const online = cache.attach(async only => only ? { state: "available", binding } : (++reads, source));
+  const offline = cache.attach(async () => now === 100 ? { state: "available", binding } : { state: "error" });
+  await online.refresh(false);
+  await offline.probe();
+  now += 60_000;
+  await offline.refresh(false);
+  const stale = offline.snapshot();
+  assert(stale?.state === "enabled" && stale.quota.state === "stale");
+  assert.equal(online.snapshot(), source);
+  await online.refresh(false);
+  assert.equal(reads, 2);
+  assert.equal(online.snapshot(), source);
+  assert.equal(offline.expiryDelay(), 120_000);
+});
+
 test("one source changing its configured binding does not leave a concurrent view stuck on the old read", async () => {
   let now = 100;
   const cache = createAccountCache(() => now);

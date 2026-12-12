@@ -198,8 +198,8 @@ test("Codex advances bounded history through long appends and rechecks a replace
     await appendFile(path, second.slice(-3));
     assert.equal(count(await read()), 2);
     await appendFile(path, event("event_msg", { type: "thread_rolled_back" }) + filler + usage);
-    assert.equal(count(await read()), "no-records");
-    assert.equal(count(await read()), "no-records");
+    assert.equal(count(await read()), "error");
+    assert.equal(count(await read()), "error");
     const replacement = join(home, "sessions", "replacement.jsonl");
     await writeFile(replacement, header + usage);
     await rename(replacement, path);
@@ -237,8 +237,8 @@ test("Codex adapter follows only the indexed thread and projects known metadata"
     assert.equal((await readCodex(home, "thread-b", signal)).input?.state, "unlinked");
     assert.equal((await readCodex(home, "outside", signal)).input?.state, "forbidden");
     await writeFile(indexed, `${contents.join("\n")}\n${event("event_msg", { type: "thread_rolled_back" })}\n`);
-    assert.equal((await readCodex(home, "thread-a", signal)).compactions?.state, "no-records");
-    const longResponse = event("response_item", { type: "message", text: " ".repeat(3 * 1024 * 1024) });
+    assert.equal((await readCodex(home, "thread-a", signal)).compactions?.state, "error");
+    const longResponse = event("response_item", { type: "message", text: " ".repeat(9 * 1024 * 1024) });
     const oldCompaction = `${contents.join("\n")}\n${longResponse}\n`;
     await writeFile(indexed, oldCompaction);
     const recovered = await readCodex(home, "thread-a", signal);
@@ -247,7 +247,7 @@ test("Codex adapter follows only the indexed thread and projects known metadata"
     assert.equal(recovered.cachedInput?.state, "ready");
     assert.equal(recovered.compactions?.sampleAt, Date.parse("2026-11-24T01:30:00Z"));
     await writeFile(indexed, `${oldCompaction}${event("event_msg", { type: "thread_rolled_back" })}\n`);
-    assert.equal((await readCodex(home, "thread-a", signal)).compactions?.state, "no-records");
+    assert.equal((await readCodex(home, "thread-a", signal)).compactions?.state, "error");
     const scopedContents = [
       event("session_meta", { account_scoped: true, creator_user_id: "fixture", creator_account_id: "fixture",
         session_id: "thread-a", id: "thread-a", base_instructions: "test-only system text" }),
@@ -400,7 +400,8 @@ test("CCHP resumes billing past 2,000 requests and checks the newest stream sepa
   clock += 600_000;
   const final = await read("thread", signal);
   assert.deepEqual(deepPages, [...Array.from({ length: 10 }, (_, i) => i * 200), 2000, 2000]);
-  assert.deepEqual(final.cost, { source: "cchp", observedAt: clock, state: "ready",
+  assert.deepEqual(final.cost, { source: "cchp", observedAt: clock, sampleAt: 60_000, state: "stale",
+    basis: "金额截至本轮账本扫描起点",
     value: [{ currency: "CRED", amount: "2030" }] });
   assert.equal(final.ttft && "value" in final.ttft && final.ttft.value, clock);
 });
@@ -504,14 +505,18 @@ test("CCHP resumes validated pages after server and transport failures but disca
       }
       return Response.json({ page: { nextCursor: cursor ? null : "next", items: [{
         requestId: cursor ?? "start", sessionId: "thread", apiKeyId: "key1", completedAt: new Date(1).toISOString(),
-        adjustedCostUnits: 10_000_000_000, streaming: false,
+        adjustedCostUnits: 10_000_000_000, streaming: true, ttftMs: 2300, tpsMilli: 40500, tpsBasis: "ttft",
       }] } });
     }, () => 2);
   for (let i = 0; i < 2; i++) {
-    const { cost } = await reader("thread", signal);
+    const { cost, ttft, tps } = await reader("thread", signal);
     assert.equal(cost?.state, "partial");
     assert.equal(cost.hasMoreBilling, true);
     assert.deepEqual("value" in cost && cost.value, [{ currency: "CRED", amount: "1" }]);
+    if (i === 0) {
+      assert.equal(ttft && "value" in ttft && ttft.value, 2300);
+      assert.equal(tps && "value" in tps && tps.value, 40.5);
+    }
   }
   const denied = (await reader("thread", signal)).cost;
   assert.deepEqual(denied, { state: "forbidden", source: "cchp" });

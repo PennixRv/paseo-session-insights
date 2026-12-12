@@ -62,12 +62,12 @@ async function readConfig(signal: AbortSignal): Promise<GatewayConfig | null> {
 }
 
 function cacheLookup<T>(read: (signal: AbortSignal) => Promise<T | null>, clock = Date.now) {
-  let cached: { expires: number; value: Promise<T | null> } | undefined;
+  let cached: { expires: number; value: Promise<T | null | undefined> } | undefined;
   return async (signal: AbortSignal) => {
     if (signal.aborted) return undefined;
     const now = clock();
     if (!cached || now >= cached.expires) {
-      cached = { expires: now + 15_000, value: read(signal).catch(() => null) };
+      cached = { expires: now + 15_000, value: read(signal).catch(() => undefined) };
     }
     const lookup = cached;
     const value = await lookup.value;

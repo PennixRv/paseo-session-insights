@@ -6,7 +6,7 @@ import { AccountMetrics, useAccount } from "./client/account.tsx";
 import { accountCache } from "./client/account-state.ts";
 import { findFocusedAgent } from "./client/focus.ts";
 import { installDelegation } from "./client/delegation.tsx";
-import { installMobileInsights } from "./client/mobile.tsx";
+import { installInsightsPill } from "./client/mobile.tsx";
 import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
 import { insightsRpc, type Target } from "./shared/metrics.ts";
@@ -26,12 +26,12 @@ export default function contribute(client: PluginClientContext) {
     return () => { listeners.delete(listener); };
   };
   const notify = () => { for (const listener of listeners) listener(); };
-  const mobile = installMobileInsights(client, accountView, entries, subscribe);
+  const pill = installInsightsPill(client, accountView, entries, subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
     const showAccount = useSyncExternalStore(accountView.subscribe, () => accountView.showAccount);
     const compact = props.layout.compact || props.layout.platform !== "web";
-    const account = useAccount(accountView, true);
+    const account = useAccount(accountView, true, !compact || showAccount);
     const enabled = account !== undefined && account.state !== "disabled";
     const [focused] = useComposers({ focused: true });
     const entry = useSyncExternalStore(subscribe, () => {
@@ -57,19 +57,17 @@ export default function contribute(client: PluginClientContext) {
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <Text testID="insights-account-title" accessibilityRole="header"
             style={{ flexShrink: 1, color: props.theme.colors.foreground, fontSize: 15, fontWeight: "400" }}>{accountTitle(account)}</Text>
-          {accountVisible && switcher(true)}
-          {compactPair && !accountVisible && <View style={{ width: 48, height: 48 }} />}
+          {compactPair && <View style={{ width: 48, height: 48 }} />}
         </View>
         <AccountMetrics {...props} reading={account} reserveLayout={compactPair} />
       </View>
     );
     const sessionPanel = hasSession ? <SidebarMetrics key={agent.ref.key} {...props} title={workspaceName}
       session={entry.session} codexSessionId={entry.runtimeId} visible={sessionVisible}
-      trailing={sessionVisible ? switcher(false) : <View style={{ width: 48, height: 48 }} />} />
+      trailing={compactPair ? <View style={{ width: 48, height: 48 }} /> : null} />
       : compactPair && <View style={{ paddingHorizontal: 8, paddingVertical: 5,
         flexDirection: "row", minHeight: 58, alignItems: "center", justifyContent: "space-between" }}>
         <Text style={{ color: props.theme.colors.foregroundMuted, fontSize: 14 }}>没有当前会话</Text>
-        {sessionVisible && switcher(false)}
       </View>;
     if (compactPair) {
       // Both natural heights contribute to layout. Only the selected panel can be seen or interacted with.
@@ -84,6 +82,7 @@ export default function contribute(client: PluginClientContext) {
       return <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
         {panel(accountVisible, false, accountPanel)}
         {panel(sessionVisible, true, sessionPanel)}
+        <View style={{ position: "absolute", top: 5, right: 8 }}>{switcher(accountVisible)}</View>
       </View>;
     }
     return <>
@@ -94,14 +93,14 @@ export default function contribute(client: PluginClientContext) {
     </>;
   }
 
-  const unregisterFooter = mobile ? null : client.addSidebarFooterItem({
+  const unregisterFooter = pill?.mobile ? null : client.addSidebarFooterItem({
     id: "session-insights",
     title: "会话指标",
     Component: Footer,
   });
   const remove = (id: string) => {
     delegation?.remove(id);
-    mobile?.remove?.(id);
+    pill?.remove?.(id);
     entries.get(id)?.session.dispose();
     entries.delete(id);
   };
@@ -130,38 +129,56 @@ export default function contribute(client: PluginClientContext) {
     const session = createSession(() => client.rpc(insightsRpc, target));
     session.setRunning(running);
     entries.set(agent.id, { ...target, session, runtimeId });
-    mobile?.add?.(target);
+    pill?.add?.(target);
     delegation?.add(target.workspaceId, target.agentId);
   };
 
-  void client.paseo.agents.list({ subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {
-    if (lifetime.signal.aborted) return;
-    subscription.subscribe({
-      snapshot: ({ entries: snapshot }) => {
-        if (lifetime.signal.aborted) return;
-        const ids = new Set(snapshot.map(({ agent }) => agent.id));
-        for (const id of entries.keys()) if (!ids.has(id)) remove(id);
-        for (const { agent } of snapshot) upsert(agent);
-        notify();
-      },
-      update: message => {
-        if (lifetime.signal.aborted || message.type !== "agent_update") return;
-        const update = message.payload;
-        if (update.kind === "upsert") upsert(update.agent);
-        else remove(update.agentId);
-        notify();
-      },
-    });
-  }).catch(() => {
-    if (!lifetime.signal.aborted) console.warn("Session insights could not observe the Paseo agent directory.");
-  });
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1_000;
+  let stopDirectory: (() => void) | undefined;
+  function retryDirectory() {
+    if (lifetime.signal.aborted || retry) return;
+    stopDirectory?.();
+    stopDirectory = undefined;
+    retry = setTimeout(() => {
+      retry = undefined;
+      observeDirectory();
+    }, delay);
+    delay = Math.min(delay * 2, 30_000);
+  }
+  function observeDirectory() {
+    void client.paseo.agents.list({ subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {
+      if (lifetime.signal.aborted) return;
+      stopDirectory = subscription.subscribe({
+        snapshot: ({ entries: snapshot }) => {
+          if (lifetime.signal.aborted) return;
+          delay = 1_000;
+          const ids = new Set(snapshot.map(({ agent }) => agent.id));
+          for (const id of entries.keys()) if (!ids.has(id)) remove(id);
+          for (const { agent } of snapshot) upsert(agent);
+          notify();
+        },
+        update: message => {
+          if (lifetime.signal.aborted || message.type !== "agent_update") return;
+          const update = message.payload;
+          if (update.kind === "upsert") upsert(update.agent);
+          else remove(update.agentId);
+          notify();
+        },
+        error: retryDirectory,
+      });
+    }).catch(retryDirectory);
+  }
+  observeDirectory();
   return () => {
     lifetime.abort();
+    clearTimeout(retry);
+    stopDirectory?.();
     accountView.dispose();
     delegation?.dispose();
     unregisterFooter?.();
     for (const id of entries.keys()) remove(id);
-    mobile?.dispose();
+    pill?.dispose();
     notify();
     listeners.clear();
   };

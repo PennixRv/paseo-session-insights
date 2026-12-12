@@ -1,9 +1,10 @@
-import { defineTranslations, useAgent, useHosts, useWorkspace, type PluginClientContext, type PluginHostProps } from "@getpaseo/plugin/client";
-import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
+import { defineTranslations, useAgent, useHosts, useWorkspace, useWorkspaceLayout, type PluginClientContext, type PluginHostProps } from "@getpaseo/plugin/client";
+import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
 import { Platform, Text, View } from "react-native";
 import { accountTitle } from "../shared/account.ts";
 import type { Target } from "../shared/metrics.ts";
+import { formatMetric } from "../shared/format.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
 import { currentQuota, type AccountView } from "./account-state.ts";
 import { pillLabel, quotaIcon } from "./pill-label.ts";
@@ -14,13 +15,13 @@ type Entry = Target & { session: InsightSession; runtimeId: string | null };
 const title = "会话指标";
 const icon = "ChartNoAxesColumnIncreasing";
 
-export function installMobileInsights(
+export function installInsightsPill(
   client: PluginClientContext,
   accountView: AccountView,
   entries: Map<string, Entry>,
   subscribe: (listener: () => void) => () => void,
 ) {
-  if (Platform.OS !== "ios" && Platform.OS !== "android") return null;
+  const mobile = Platform.OS === "ios" || Platform.OS === "android";
   function useEntry({ agentId, workspaceId, host }: Target & PluginHostProps) {
     const agent = useAgent(agentId);
     const entry = useSyncExternalStore(subscribe, () => entries.get(agentId));
@@ -43,6 +44,8 @@ export function installMobileInsights(
         <Text testID="insights-account-title" accessibilityRole="header"
           style={{ color: props.theme.colors.foreground, fontSize: 15 }}>{accountTitle(account)}</Text>
         <AccountMetrics theme={props.theme} reading={account} />
+        {online && online !== "online" && account?.state === "enabled" &&
+          <Text style={{ color: props.theme.colors.foregroundMuted, fontSize: 11 }}>离线 · 上次读数</Text>}
       </View>}
       <SidebarMetrics {...props} title={name} session={entry.session} codexSessionId={entry.runtimeId} showDetails={false} />
     </ScrollView>;
@@ -57,28 +60,43 @@ export function installMobileInsights(
       Component: props => {
         const { entry } = useEntry(props);
         return entry ? <LivePill {...props} session={entry.session}
-          open={() => props.openPopover(frame => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />)} /> : null;
+          open={mobile ? () => props.openPopover(frame => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />) : undefined} /> : null;
       },
     });
 
-    function LivePill({ session, host, open }: PluginHostProps & { session: InsightSession; open: () => void }) {
-      const snapshot = useSessionMetrics(session, host.id);
+    function LivePill({ session, host, agentId, workspaceId, theme, open }: PluginHostProps & Target & {
+      session: InsightSession; open?: () => void;
+    }) {
+      const refresh = useWorkspaceLayout(workspaceId, state => state.tabs.some(tab =>
+        tab.panelId === "paseo/agent" && tab.params.agentId === agentId &&
+        (state.focusedTabId === tab.id || !mobile && state.panes.some(pane => pane.activeTabId === tab.id))));
+      const snapshot = useSessionMetrics(session, host.id, refresh);
       const online = useHosts().find(({ serverId }) => serverId === host.id)?.status;
       const connected = online === undefined || online === "online";
-      const account = useAccount(accountView, true, connected);
+      const account = useAccount(accountView, true, connected && refresh);
       const used = connected ? currentQuota(account)?.used : undefined;
       const text = connected ? pillLabel(snapshot) : { label: "指标", title };
-      const quota = used !== undefined ? `七日额度已用 ${Number(used.toFixed(2))}%` : "七日额度不可用";
-      return <ComposerPill icon={quotaIcon(used)} label={text.label} title={`${text.title}，${quota}`} onPress={open} />;
+      const quota = used !== undefined ? `七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
+      const description = `${text.title}，${quota}`;
+      const graphic = quotaIcon(used);
+      if (open) return <ComposerPill icon={graphic} label={text.label} title={description} onPress={open} />;
+      const { foregroundMuted, border } = theme.colors;
+      return <View testID="insights-static-pill" accessible accessibilityLabel={description}
+        style={{ maxWidth: 160, minHeight: 26, alignItems: "center", flexDirection: "row",
+          gap: 5, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: border }}>
+        <View accessible={false} aria-hidden><Icon icon={graphic} size={14} color={foregroundMuted} /></View>
+        <Text numberOfLines={1} style={{ color: foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], flexShrink: 1 }}>{text.label}</Text>
+      </View>;
     }
 
-    return { dispose };
+    return { dispose, mobile };
   }
 
   // Older apps expose the imperative pill, but not the mounted trigger component with visible-tab refresh.
-  if (typeof client.addComposerPill !== "function") return null;
+  if (!mobile || typeof client.addComposerPill !== "function") return null;
   const legacy = new Map<string, () => void>();
   return {
+    mobile,
     add(target: Target) {
       const { remove } = client.addComposerPill({
         ...target, id: "session-insights",

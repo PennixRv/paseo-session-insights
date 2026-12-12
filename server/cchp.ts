@@ -3,6 +3,9 @@ import type { Metric, Unavailable } from "../shared/metrics.ts";
 import { projectGateway } from "./usage.ts";
 
 const integer = z.number().nonnegative().int().max(Number.MAX_SAFE_INTEGER);
+const billingRetentionMs = 300_000;
+const scanRetentionMs = 900_000;
+const maxBillingRows = 20_000;
 const rowSchema = z.object({
   requestId: z.string().min(1).max(256),
   sessionId: z.string().nullable(),
@@ -23,14 +26,13 @@ const pageSchema = z.object({ page: z.object({
 }) });
 
 type Options = { baseUrl: string; token: string; apiKeyId: string };
-type Charge = { id: string; threadId: string; settled: boolean; money?: { currency: "CRED"; amount: string } };
 type StreamSample = { id: string; threadId: string; streaming: boolean; completedAt: number;
   ttftMs?: number; tps?: number; basis?: "ttfb" | "ttft" };
 type Scan = ReturnType<typeof newScan>;
 
 function newScan(end?: string) {
-  return { end, cursor: null as string | null, finished: false, complete: false,
-    cursors: new Set<string>(), charges: new Map<string, Charge>() };
+  return { end, cursor: null as string | null, finished: false, complete: false, capped: false,
+    cursors: new Set<string>(), charges: new Map<string, number | null>(), total: 0n, unsettled: 0 };
 }
 
 class GatewayError extends Error {
@@ -50,17 +52,12 @@ function isNetworkFailure(error: unknown): boolean {
     .test(cause.code ?? "");
 }
 
-function readCharge(row: z.infer<typeof rowSchema>, threadId: string): Charge {
-  const id = row.requestId;
+function readCharge(row: z.infer<typeof rowSchema>): number | null {
   const units = integer.safeParse(row.adjustedCostUnits ?? row.costUnits);
   if (row.completedAt == null || row.adjustedCostUnits === undefined || !units.success) {
-    return { id, threadId, settled: false };
+    return null;
   }
-  // CCHP's billing ledger uses 10^10 units per credit.
-  const digits = String(units.data).padStart(11, "0");
-  return { id, threadId, settled: true, money: {
-    currency: "CRED", amount: `${digits.slice(0, -10)}.${digits.slice(-10)}`,
-  } };
+  return units.data;
 }
 
 function unavailable(state: Unavailable, costInfo?: Pick<Metric, "hasMoreBilling" | "retryAt">) {
@@ -96,7 +93,8 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
     if (lifetime.aborted) return unavailable("error");
     const now = clock();
     for (const [id, cost] of costByThread) {
-      if (!cost.scan && cost.touchedAt + 300_000 <= now) costByThread.delete(id);
+      if (cost.scan ? now - Date.parse(cost.scan.end ?? "") >= scanRetentionMs
+        : cost.touchedAt + billingRetentionMs <= now) costByThread.delete(id);
     }
     const cached = costByThread.get(threadId);
     if (now < retryAt) {
@@ -109,6 +107,34 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
       cached?.scan ?? newScan(new Date(now).toISOString());
     const previousCursor = scan?.cursor;
     let performance: { ttft?: Metric; tps?: Metric } = {};
+    const requests = new Map<string, StreamSample>();
+    let sampled = false;
+    let samplingComplete = false;
+    function readPerformance() {
+      const { ttft, tps } = projectGateway({ complete: samplingComplete, requests: [...requests.values()],
+        charges: [] }, threadId, clock(), "cchp");
+      return { ttft, tps };
+    }
+    function oldCost() {
+      const last = cached?.metric;
+      const coverageEnd = last?.sampleAt ?? last?.observedAt;
+      return last && "value" in last && coverageEnd !== undefined && clock() - coverageEnd < billingRetentionMs
+        ? last : undefined;
+    }
+    function projectCost(scan: Scan, observedAt: number): Metric {
+      const cutoff = scan.end ? Date.parse(scan.end) : observedAt;
+      const info = { source: "cchp", observedAt, ...(cutoff === observedAt ? {} : { sampleAt: cutoff }) } as const;
+      if (scan.charges.size === scan.unsettled) return { ...info, state: scan.unsettled ? "waiting" : "no-records" };
+      // CCHP's billing ledger uses 10^10 units per credit.
+      const digits = String(scan.total).padStart(11, "0");
+      const amount = `${digits.slice(0, -10)}.${digits.slice(-10)}`.replace(/\.?0+$/, "");
+      const value = [{ currency: "CRED", amount }];
+      if (scan.capped) return { ...info, value, state: "partial", basis: "账本超过单次核对上限，显示部分金额" };
+      if (scan.finished && now - cutoff >= 60_000) {
+        return { ...info, value, state: "stale", basis: "金额截至本轮账本扫描起点" };
+      }
+      return { ...info, value, state: scan.complete && !scan.unsettled ? "ready" : "partial" };
+    }
     function saveCost(value: NonNullable<typeof cached>) {
       costByThread.delete(threadId);
       if (costByThread.size >= 16) {
@@ -126,7 +152,6 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
       endpoint.searchParams.set("sessionId", threadId);
       endpoint.searchParams.set("apiKeyIds", options.apiKeyId);
       endpoint.searchParams.set("sort", "startedAtDesc");
-      const requests = new Map<string, StreamSample>();
       async function collect(scan: Scan, maxPages: number, signal: AbortSignal, sample: boolean) {
         const url = new URL(endpoint);
         url.searchParams.set("limit", scan.end ? "200" : "100");
@@ -164,12 +189,20 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
               (row.clientSessionId != null && row.clientSessionId !== threadId)) throw new GatewayError("unlinked");
             const completedAt = row.completedAt == null ? null : Date.parse(row.completedAt);
             if (completedAt !== null && !Number.isFinite(completedAt)) throw new GatewayError("error");
-            const charge = readCharge(row, threadId);
-            const previousCharge = scan.charges.get(charge.id);
-            if (charge.settled && previousCharge?.settled && charge.money?.amount !== previousCharge.money?.amount) {
-              throw new GatewayError("error");
+            if (scan.end) {
+              const charge = readCharge(row);
+              const previous = scan.charges.get(row.requestId);
+              if (previous !== undefined && previous !== null) {
+                if (charge !== null && charge !== previous) throw new GatewayError("error");
+              } else if (previous === null || scan.charges.size < maxBillingRows) {
+                scan.charges.set(row.requestId, charge);
+                if (previous === undefined && charge === null) scan.unsettled++;
+                if (charge !== null) {
+                  if (previous === null) scan.unsettled--;
+                  scan.total += BigInt(charge);
+                }
+              } else scan.capped = true;
             }
-            if (!previousCharge?.settled) scan.charges.set(charge.id, charge);
             if (!sample || !row.streaming || completedAt === null) continue;
             const reading = {
               id: row.requestId, threadId, completedAt, streaming: true,
@@ -182,9 +215,11 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
             requests.set(reading.id, reading);
           }
           scan.cursor = page.nextCursor;
-          if (scan.cursor === null) {
+          if (sample) sampled = true;
+          if (scan.cursor === null || scan.capped) {
             scan.finished = true;
-            scan.complete = !page.totalIsLowerBound;
+            scan.complete = !scan.capped && !page.totalIsLowerBound;
+            if (sample) samplingComplete = scan.complete;
           } else {
             if (scan.cursors.has(scan.cursor)) throw new GatewayError("error");
             scan.cursors.add(scan.cursor);
@@ -208,10 +243,7 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
       await withinBudget(scan && resume ? 1500 : scan ? 4500 : 3000,
         signal => collect(recent, recent === scan ? 10 : 3, signal, true));
       if (lifetime.aborted) throw new GatewayError("error");
-      const readings = recent.finished || recent.cursor
-        ? projectGateway({ complete: recent.complete, requests: [...requests.values()],
-          charges: [...recent.charges.values()] }, threadId, clock(), "cchp")
-        : unavailable("error");
+      const readings = sampled ? readPerformance() : unavailable("error");
       performance = { ttft: readings.ttft, tps: readings.tps };
       if (scan && resume) await withinBudget(3000, signal => collect(scan, 7, signal, false));
       if (lifetime.aborted) throw new GatewayError("error");
@@ -220,30 +252,28 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
         if (cached) saveCost({ ...cached, touchedAt: observedAt });
         return { ...readings, cost: cached?.metric };
       }
-      const charges = [...scan.charges.values()];
-      const projected = scan === recent ? readings : projectGateway({ complete: scan.complete, requests: [], charges },
-        threadId, observedAt, "cchp");
-      const cost = projected.cost && !scan.finished
-        ? { ...projected.cost, hasMoreBilling: true as const } : projected.cost;
+      const projected = projectCost(scan, observedAt);
+      const cost = projected && !scan.finished
+        ? { ...projected, hasMoreBilling: true as const } : projected;
       saveCost({
-        touchedAt: observedAt, expires: scan.finished ? observedAt + 60_000 : 0,
-        metric: scan.finished ? cost : cached?.metric, scan: scan.finished ? undefined : scan,
+        touchedAt: observedAt, expires: scan.finished && cost?.state !== "stale" ? observedAt + 60_000 : 0,
+        metric: scan.finished ? cost : oldCost(), scan: scan.finished ? undefined : scan,
       });
       if (!scan.finished && scan.cursor === previousCursor) {
         return { ...readings, cost: { source: "cchp", state: "error", hasMoreBilling: true } satisfies Metric };
       }
-      const last = cached?.metric;
+      const last = oldCost();
       return { ...readings, cost: !scan.finished && last && "value" in last && cost
         ? { ...last, state: "stale" as const, hasMoreBilling: true as const, basis: "显示上次核对的金额" }
         : cost };
     } catch (error) {
       const state = error instanceof GatewayError ? error.state : "error";
+      if (error instanceof GatewayUnavailable && sampled && !lifetime.aborted) performance = readPerformance();
+      if (state === "forbidden" || state === "unlinked") performance = {};
       const failed = { ...unavailable(state), ...(!lifetime.aborted ? performance : {}) };
       if (error instanceof GatewayUnavailable && !lifetime.aborted) {
         const observedAt = clock();
-        const last = cached?.metric;
-        const recentCost = last && "value" in last && last.observedAt !== undefined &&
-          observedAt - last.observedAt < 300_000 ? last : undefined;
+        const recentCost = oldCost();
         const canResume = Boolean(scan?.cursor && !scan.finished);
         if (canResume) saveCost({ touchedAt: observedAt, expires: 0, metric: recentCost, scan });
         if (recentCost) return { ...failed, cost: {
@@ -251,8 +281,7 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
           hasMoreBilling: canResume ? true as const : undefined,
         } };
         if (canResume && scan) {
-          const { cost } = projectGateway({ complete: false, requests: [], charges: [...scan.charges.values()] },
-            threadId, observedAt, "cchp");
+          const cost = projectCost(scan, observedAt);
           return { ...failed, cost: { ...(cost ?? failed.cost), hasMoreBilling: true as const } };
         }
         return failed;

@@ -1,6 +1,6 @@
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, useToast } from "@getpaseo/plugin/client/ui";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
 import { detailGroups, labels, type Metric, type MetricSource } from "../shared/metrics.ts";
@@ -30,7 +30,9 @@ export function Details({
 }: Pick<PluginSidebarItemProps, "theme" | "layout"> & { session: InsightSession; codexSessionId: string | null }) {
   const snapshot = useSyncExternalStore(session.subscribe, session.current);
   const { running, continuing, reading } = useSyncExternalStore(session.subscribe, session.status);
-  const { fontScale, width } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  useEffect(() => session.stopBilling, [session]);
   const toast = useToast();
   const columns = fontScale >= 1.25 || width < 360 ? 1 : 2;
   const { colors } = theme;
@@ -40,7 +42,7 @@ export function Details({
   const sessionIdText = { ...secondaryInk, fontSize: 14 };
 
   return (
-    <View style={{ gap: 14 }}>
+    <View onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ gap: 14 }}>
       <View style={{ minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Text testID="insights-codex-session-id" selectable
           accessibilityLabel={codexSessionId ? `Codex 会话 ID ${codexSessionId}` : undefined}

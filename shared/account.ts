@@ -35,6 +35,7 @@ export const accountRpc = defineRpc({
       subscription: slot(z.union([date, timestamp]).nullable()),
       today: slot(stats),
       week: slot(stats),
+      month: slot(stats).optional(),
     }),
   ]),
 });

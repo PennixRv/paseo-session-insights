@@ -20,6 +20,7 @@ type Scan = {
   compactionAt?: number;
   compactionWindow?: number;
   compactionUnknown?: boolean;
+  skippingLine?: boolean;
 };
 type Checkpoint = {
   fileId: string;
@@ -180,9 +181,30 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
         if (!bytes) return unavailable("waiting");
         remaining -= length;
         reachedEnd = verifiedOffset + length === stats.size;
-        const consumed = scanRecords(bytes, 0, state);
-        // shortcut: a record larger than one chunk stalls history verification; stream the record if observed.
-        if (consumed === 0) break;
+        let start = 0;
+        if (state.skippingLine) {
+          start = bytes.indexOf(10) + 1;
+          if (!start) {
+            verifiedOffset += length;
+            continue;
+          }
+          state.skippingLine = false;
+        }
+        let consumed = scanRecords(bytes, start, state);
+        if (consumed === 0 && length === historyChunkBytes) {
+          const prefix = bytes.subarray(0, 256).toString("utf8");
+          const kind = rolloutPrefix.exec(prefix)?.groups?.kind;
+          // A large unrelated item can be skipped; oversized metadata cannot establish completeness.
+          if (!kind || kind === "compacted" || prefix.includes('"payload":{"type":"thread_rolled_back"')) {
+            state.compactionUnknown = true;
+            state.usage = undefined;
+          } else if (kind === "event_msg" && prefix.includes('"payload":{"type":"token_count"')) {
+            state.usage = undefined;
+          }
+          state.skippingLine = true;
+          consumed = length;
+        }
+        if (!consumed) break;
         verifiedOffset += consumed;
       }
       let usage = state.usage;
@@ -212,11 +234,13 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
       }
       const result = projectCodex({
         threadId, usage, usageAt, compactionAt: state.compactionAt,
-        compactionWindow: reachedEnd && !state.compactionUnknown
+        compactionWindow: reachedEnd && !state.compactionUnknown && !state.skippingLine
           ? state.compactionWindow ?? (verifiedOffset === stats.size && last.size === stats.size ? 0 : undefined)
           : undefined,
       }, threadId, Date.now());
-      if (!reachedEnd && !state.compactionUnknown) {
+      if (state.compactionUnknown) {
+        result.compactions = { state: "error", source: "codex", basis: "无法核对完整压缩历史" };
+      } else if (!reachedEnd || state.skippingLine) {
         result.compactions = { state: "waiting", source: "codex", basis: "压缩历史待续读" };
       }
       return result;

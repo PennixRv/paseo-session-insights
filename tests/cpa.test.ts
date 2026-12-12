@@ -32,7 +32,20 @@ test("shares simultaneous account reads without starting SSH for a status probe"
   assert.deepEqual(data.today.data, { tokens: 40, requests: 2, cache: 75 });
   assert.deepEqual(data.quota.data?.cards, { count: 0, incomplete: false, earliest: null });
   assert.equal(data.week.data, undefined);
+  assert.equal(data.week.state, "error");
+  assert.equal(data.month?.state, "error");
   assert.equal(data.quota.data?.window?.used, 12.5);
+});
+
+test("new CPA projection preserves a zero-count month and explicit revocation", async () => {
+  const signal = new AbortController().signal;
+  let payload: unknown = { binding, snapshot: { ...fixture.snapshot, month: { tokens: 0, requests: 0, lastSeen: null } } };
+  const read = createAccountReader(async () => JSON.stringify(payload), () => now);
+  const reading = await read(signal);
+  assert(reading.state === "enabled");
+  assert.deepEqual(reading.month?.data, { tokens: 0, requests: 0, cache: null });
+  payload = { binding, snapshot: { state: "forbidden" } };
+  assert.deepEqual(await read(signal), { binding, state: "forbidden" });
 });
 
 test("clears previous day and rejects expired, invalid or unauthorized account data", async () => {

@@ -116,7 +116,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
     setRunning(active: boolean) {
       if (running === active) return;
       running = active;
-      settleAt = !active && visible() ? clock() + settleDelay : undefined;
+      settleAt = !active ? clock() + settleDelay : undefined;
       if (active && visible()) void refresh(true);
       schedule();
       notify();
@@ -125,10 +125,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
       if (foreground === active) return;
       foreground = active;
       if (active) resume();
-      else {
-        settleAt = undefined;
-        continuing = false;
-      }
+      else continuing = false;
       schedule();
       notify();
     },
@@ -142,16 +139,13 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
       readers++;
       if (visible()) {
         if (failures > 0 && readers === 1) resume();
-        else void refresh(true);
+        else if (settleAt === undefined || clock() >= settleAt) void refresh(true);
       }
       schedule();
       notify();
       return () => {
         readers--;
-        if (!readers) {
-          settleAt = undefined;
-          continuing = false;
-        }
+        if (!readers) continuing = false;
         schedule();
         notify();
       };
@@ -162,6 +156,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
       nextReadAt = 0;
       failures = 0;
       continuing = false;
+      settleAt = undefined;
       current = emptySnapshot("loading");
       if (visible()) void refresh(true);
       schedule();

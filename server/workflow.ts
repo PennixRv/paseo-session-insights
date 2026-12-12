@@ -68,7 +68,6 @@ export async function readTeamwork(cwd: string | null, threadId: string | null, 
   let successes = 0;
   const channels = new Set<string>();
   const tally = { working: 0, idle: 0, error: 0, ended: 0 };
-  const sampleTime = clock();
   for (const [index, result] of responses.entries()) {
     const scope = scopes[index];
     if (result.status === "rejected") { partial = true; continue; }
@@ -85,6 +84,7 @@ export async function readTeamwork(cwd: string | null, threadId: string | null, 
         const args = ["teamwork", "workers", name, "--include-terminal", "--scope", scope, "--json"];
         if (scope === "project" && project) args.push("--project-key", project);
         const workers = list(await run(args, cwd, remaining()));
+        const observedAt = clock();
         const seen = new Set<string>();
         for (const rawWorker of workers) {
           const parsed = worker.safeParse(rawWorker);
@@ -96,8 +96,8 @@ export async function readTeamwork(cwd: string | null, threadId: string | null, 
           else if (member.lifecycle === "running" && member.activity === "idle") tally.idle++;
           else if (["done", "killed", "error", "crashed"].includes(member.lifecycle)) {
             const updated = Date.parse(member.updatedAt ?? "");
-            if (!Number.isFinite(updated) || updated > sampleTime) { partial = true; continue; }
-            if (sampleTime - updated < 30000) {
+            if (!Number.isFinite(updated) || updated > observedAt) { partial = true; continue; }
+            if (observedAt - updated < 30000) {
               if (member.lifecycle === "done" || member.lifecycle === "killed") tally.ended++;
               else tally.error++;
             }
@@ -109,6 +109,7 @@ export async function readTeamwork(cwd: string | null, threadId: string | null, 
   }
   if (channels.size > 0 && successes === 0) return unavailable(members, "error");
   if (partial && channels.size === 0) return unavailable(members, "error");
+  const sampleTime = clock();
   return Object.fromEntries(members.map(id => [id, {
     state: partial ? "partial" : "ready", value: tally[id], source: "teamwork", observedAt: sampleTime,
     ...(channels.size === 0 ? { basis: "暂无协作" } : {}),

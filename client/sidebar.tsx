@@ -47,8 +47,10 @@ export function SidebarMetrics({
   const compact = layout.compact || layout.platform !== "web";
   const detailsSize = { width: compact ? 48 : 36, height: compact ? 48 : 32 };
   useEffect(() => { if (!visible) setOpen(false); }, [visible]);
+  const missing = sessionRowsForStatus(snapshot);
   const status = [
     snapshot.fixture ? "演示数据" : "",
+    missing,
     ...detailGroups.flatMap(group => group.ids).flatMap(id => {
       const reading = snapshot.metrics[id];
       if (id === "cost") return [];
@@ -115,4 +117,14 @@ export function SidebarMetrics({
       </Modal>}
     </View>
   );
+}
+
+function sessionRowsForStatus(snapshot: ReturnType<InsightSession["current"]>) {
+  const ids = [...detailGroups[0].ids, ...detailGroups[1].ids];
+  const problems = ids.filter(id => ["loading", "waiting", "error", "forbidden", "unlinked", "rate-limited"].includes(snapshot.metrics[id].state));
+  if (problems.length === ids.length && problems.every(id => snapshot.metrics[id].state === snapshot.metrics[ids[0]].state)) {
+    return stateLabels[snapshot.metrics[ids[0]].state];
+  }
+  return problems.filter(id => !["loading", "waiting"].includes(snapshot.metrics[id].state))
+    .map(id => `${shortLabels[id]}：${stateLabels[snapshot.metrics[id].state]}`).join(" · ");
 }

@@ -1,7 +1,7 @@
 import type { PluginButtonContentProps, PluginClientContext, PluginScreenProps } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { AppState, Pressable, Text, View } from "react-native";
 import { delegationArchive, delegationRead, type DelegationRow } from "../shared/delegation.ts";
 
 const labels: Record<DelegationRow["stage"], string> = {
@@ -19,7 +19,7 @@ export function installDelegation(client: PluginClientContext) {
     const colors = props.theme.colors;
     const [rows, setRows] = useState<DelegationRow[]>([]);
     const [status, setStatus] = useState("正在读取…");
-    const [confirm, setConfirm] = useState<string>();
+    const [confirm, setConfirm] = useState<Pick<DelegationRow, "task" | "attempt">>();
     const [busy, setBusy] = useState(false);
     const [refresh, setRefresh] = useState(0);
     useEffect(() => {
@@ -27,17 +27,23 @@ export function installDelegation(client: PluginClientContext) {
       void read(workspaceId, agentId).then(reply => {
         if (stale) return;
         setRows(reply.rows);
+        setConfirm(previous => previous && reply.rows.some(row => row.task === previous.task &&
+          row.attempt === previous.attempt && row.archiveable && !row.archived) ? previous : undefined);
         setStatus("");
-      }, () => { if (!stale) setStatus("暂无法读取委派，请重试。"); });
+      }, () => { if (!stale) {
+        setConfirm(undefined);
+        setStatus("暂无法读取委派，请重试。");
+      } });
       return () => { stale = true; };
     }, [workspaceId, agentId, refresh]);
     async function archive(row: DelegationRow) {
-      if (!row.attempt || busy) return;
+      if (!row.attempt || busy || status || confirm?.task !== row.task || confirm.attempt !== row.attempt) return;
       setBusy(true);
       setConfirm(undefined);
       try {
         await client.rpc(delegationArchive, { workspaceId, agentId, task: row.task, attempt: row.attempt });
-        setRows(previous => previous.map(item => item === row ? { ...item, archived: true } : item));
+        setRows(previous => previous.map(item => item.task === row.task && item.attempt === row.attempt ?
+          { ...item, archived: true } : item));
         setRefresh(previous => previous + 1);
       } catch {
         setStatus("归档未确认，已保留会话。刷新后可重新核对。");
@@ -70,11 +76,11 @@ export function installDelegation(client: PluginClientContext) {
           {"navigation" in props && props.navigation && row.agentId && !row.archived
             ? action("打开会话", () => props.navigation?.openAgent({ agentId: row.agentId!, serverId: props.host.id })) : null}
         </>}
-        {row.archiveable && !row.archived && (confirm === row.task ? <View>
+        {row.archiveable && !row.archived && (confirm?.task === row.task && confirm.attempt === row.attempt ? <View>
           <Text style={{ color: colors.foreground }}>归档此会话？历史和工作区保留。</Text>
           {action("确认归档", () => { void archive(row); }, busy)}
           {action("取消", () => setConfirm(undefined))}
-        </View> : action("归档会话", () => setConfirm(row.task), busy))}
+        </View> : action("归档会话", () => setConfirm({ task: row.task, attempt: row.attempt }), busy || !!status))}
       </View>)}
       {action("刷新", () => setRefresh(value => value + 1), busy)}
     </ScrollView>;
@@ -94,12 +100,17 @@ export function installDelegation(client: PluginClientContext) {
       button: { title: "委派", icon: "GitPullRequest", visible: false, behavior: {
         kind: "popover", Content: props =>
           <Rows props={props} workspaceId={workspaceId} agentId={agentId}
-            details={task => client.openScreen({ screenId, params: { workspaceId, agentId, task } })} />,
+            details={task => {
+              props.close();
+              client.openScreen({ screenId, params: { workspaceId, agentId, task } });
+            }} />,
       } },
     });
     let reading = false;
     const update = async () => {
-      if (!alive || reading || !client.composers({ agentId }).length) return;
+      const [focused] = client.composers({ focused: true });
+      if (!alive || reading || !focused || client.composers({ agentId })[0] !== focused ||
+          AppState.currentState === "background" || AppState.currentState === "inactive") return;
       reading = true;
       try {
         const { rows } = await read(workspaceId, agentId);

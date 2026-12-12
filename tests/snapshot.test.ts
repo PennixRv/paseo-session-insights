@@ -131,6 +131,27 @@ test("visible sessions poll while running, settle once and pause when idle or hi
   session.dispose();
 });
 
+test("reattaching after a hidden turn schedules one final refresh even within throttling", async ({ mock }) => {
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+  let reads = 0;
+  const session = createSession(async () => { reads++; return fixtureSnapshot(Date.now()); });
+  session.setForeground(true);
+  const detach = session.attach();
+  await session.refresh();
+  detach();
+  mock.timers.tick(1_000);
+  session.setRunning(true);
+  mock.timers.tick(1_000);
+  session.setRunning(false);
+  const reattached = session.attach();
+  assert.equal(reads, 1);
+  mock.timers.tick(13_000);
+  await Promise.resolve();
+  assert.equal(reads, 2);
+  reattached();
+  session.dispose();
+});
+
 test("manual refresh immediately starts one read even just after an automatic refresh", async () => {
   const response = deferred<ReturnType<typeof fixtureSnapshot>>();
   let reads = 0;
