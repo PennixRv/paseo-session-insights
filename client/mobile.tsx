@@ -6,7 +6,7 @@ import { accountTitle } from "../shared/account.ts";
 import type { Target } from "../shared/metrics.ts";
 import { formatMetric } from "../shared/format.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
-import { currentQuota, type AccountView } from "./account-state.ts";
+import type { AccountView } from "./account-state.ts";
 import { pillLabel, quotaIcon } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
@@ -65,17 +65,26 @@ export function installInsightsPill(
     function LivePill({ session, host, agentId, workspaceId, theme, open }: PluginHostProps & Target & {
       session: InsightSession; open?: () => void;
     }) {
-      const refresh = useWorkspaceLayout(workspaceId, state => state.tabs.some(tab =>
+      const refresh = useWorkspaceLayout(workspaceId, state => mobile || state.tabs.some(tab =>
         tab.panelId === "paseo/agent" && tab.params.agentId === agentId &&
-        (state.focusedTabId === tab.id || !mobile && state.panes.some(pane => pane.activeTabId === tab.id))));
+        (state.focusedTabId === tab.id || state.panes.some(pane => pane.activeTabId === tab.id))));
       const snapshot = useSessionMetrics(session, host.id, refresh);
       const online = useHosts().find(({ serverId }) => serverId === host.id)?.status;
       const connected = online === undefined || online === "online";
       const account = useAccount(accountView, true, connected && refresh);
-      const used = connected ? currentQuota(account)?.used : undefined;
-      const text = pillLabel(connected ? snapshot : undefined);
-      const quota = used !== undefined ? `七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
-      const description = `${text.title}，${quota}`;
+      const used = useSyncExternalStore(accountView.subscribe, accountView.quota)?.used;
+      const performance = session.performance();
+      const text = pillLabel(performance);
+      const waiting = (snapshot.metrics.ttft.state === "loading" && !text.label) ||
+        (connected && (account === undefined || account.state === "available"));
+      if (waiting || (!text.label && used === undefined)) return null;
+      const previousQuota = !connected || account?.state !== "enabled" || account.quota.state === "stale";
+      const quota = used !== undefined ?
+        `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
+      const previousPerformance = performance && (!connected ||
+        (performance.ttft && performance.ttft !== snapshot.metrics.ttft) ||
+        (performance.tps && performance.tps !== snapshot.metrics.tps));
+      const description = `${text.title}${previousPerformance ? "（上次读取）" : ""}，${quota}`;
       const graphic = quotaIcon(used);
       if (open) return <ComposerPill icon={graphic} label={text.label} title={description} onPress={open} />;
       const { foregroundMuted, border } = theme.colors;

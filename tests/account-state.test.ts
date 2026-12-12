@@ -113,6 +113,37 @@ test("a verified reconnect shows the recent reading, and failed refreshes keep i
   assert.equal(reconnect.snapshot()?.state, "error");
 });
 
+test("the capsule keeps the verified quota window during refresh, even after the overview expires", async () => {
+  let now = 0;
+  const cache = createAccountCache(() => now);
+  const binding = "a".repeat(64);
+  const source = { ...account, binding };
+  const first = cache.attach(async only => only ? { state: "available", binding } : source);
+  await first.refresh(false);
+  first.dispose();
+  now = 130_000;
+  let resolve!: (value: AccountSnapshot) => void;
+  const deferred = new Promise<AccountSnapshot>(done => { resolve = done; });
+  const reopened = cache.attach(async only => only ? { state: "available", binding } : deferred);
+  assert.equal(reopened.quota(), undefined);
+  await reopened.probe();
+  const pending = reopened.refresh(false);
+  assert.equal(reopened.snapshot()?.state, "error");
+  assert.equal(reopened.quota()?.used, 42);
+  resolve({ state: "forbidden", binding });
+  await pending;
+  assert.equal(reopened.quota(), undefined);
+  reopened.dispose();
+
+  now = 0;
+  const renewed = cache.attach(async () => source);
+  await renewed.probe();
+  assert.equal(renewed.quota()?.used, 42);
+  now = 900_000;
+  assert.equal(renewed.quota(), undefined);
+  renewed.dispose();
+});
+
 test("credentials lost on revalidation cannot reuse an old snapshot on reconnect", async () => {
   let now = 100;
   const cache = createAccountCache(() => now);

@@ -8,13 +8,12 @@ import type { AccountView } from "./account-state.ts";
 export function useAccount(view: AccountView, visible: boolean, enabled = true) {
   const reading = useSyncExternalStore(view.subscribe, view.snapshot);
   useEffect(() => {
-    if (reading?.state !== "enabled") return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expire = () => {
       clearTimeout(timer);
       view.notify();
       const delay = view.expiryDelay();
-      if (Number.isFinite(delay)) timer = setTimeout(expire, delay);
+      if (Number.isFinite(delay)) timer = setTimeout(expire, Math.min(delay, 2_147_483_647));
     };
     expire();
     const subscription = AppState.addEventListener("change", state => { if (state === "active") expire(); });

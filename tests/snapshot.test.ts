@@ -177,6 +177,39 @@ test("manual refresh immediately starts one read even just after an automatic re
   }
 });
 
+test("the capsule reopens with the last performance sample while the same session refreshes", async () => {
+  const initial = createSession(async () => fixtureSnapshot(1), Date.now, "continuity-session");
+  await initial.refresh();
+  const sample = initial.performance();
+  assert.deepEqual(sample?.ttft, fixtureSnapshot(1).metrics.ttft);
+  initial.dispose();
+
+  const delayed = deferred<ReturnType<typeof fixtureSnapshot>>();
+  let response = delayed.promise;
+  const reopened = createSession(() => response, Date.now, "continuity-session");
+  try {
+    assert.equal(reopened.performance(), sample);
+    const pending = reopened.refresh();
+    assert.equal(reopened.performance(), sample);
+    delayed.resolve(emptySnapshot("rate-limited"));
+    await pending;
+    assert.equal(reopened.performance()?.ttft, sample?.ttft);
+    assert.equal(reopened.current().metrics.ttft.state, "rate-limited");
+    response = Promise.resolve(fixtureSnapshot(2));
+    await reopened.refresh();
+    assert.equal(reopened.performance()?.ttft?.observedAt, 2);
+    reopened.invalidate("different-session");
+    assert.equal(reopened.performance(), undefined);
+    response = Promise.resolve(emptySnapshot("forbidden"));
+    reopened.invalidate("continuity-session");
+    assert.equal(reopened.performance()?.ttft?.observedAt, 2);
+    await reopened.refresh();
+    assert.equal(reopened.performance(), undefined);
+  } finally {
+    reopened.dispose();
+  }
+});
+
 test("an idle session publishes RPC failures and recovers with a fresh reading", async ({ mock }) => {
   mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
   let calls = 0;

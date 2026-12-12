@@ -1,11 +1,17 @@
-import { emptySnapshot, metricIds, type Snapshot } from "../shared/metrics.ts";
+import { emptySnapshot, metricIds, type Metric, type Snapshot } from "../shared/metrics.ts";
 
 const refreshInterval = 15_000;
 const settleDelay = 5_000;
 const retryDelays = [2_000, 4_000, 8_000];
+const performanceIds = ["ttft", "tps"] as const;
+type Performance = Partial<Record<typeof performanceIds[number], Metric>>;
+const performanceKey = Symbol.for("paseo-session-insights/performance-cache/v1");
+const app = globalThis as typeof globalThis & { [performanceKey]?: Map<string, Performance> };
+const recentPerformance = app[performanceKey] ??= new Map<string, Performance>();
 
-export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
+export function createSession(read: () => Promise<Snapshot>, clock = Date.now, binding?: string) {
   let current = emptySnapshot("loading");
+  let performance = binding === undefined ? undefined : recentPerformance.get(binding);
   const listeners = new Set<() => void>();
   let readers = 0;
   let generation = 0;
@@ -40,8 +46,33 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
     }, Math.min(2_147_483_647, Math.max(0, due - clock())));
   }
 
-  function failed(snapshot: Snapshot) {
+  function publish(snapshot: Snapshot) {
     current = snapshot;
+    const next: Performance = {};
+    for (const id of performanceIds) {
+      const reading = snapshot.metrics[id];
+      if (reading.state === "ready" || reading.state === "partial") next[id] = reading;
+      else if (reading.state === "waiting" || reading.state === "loading" || reading.state === "error" ||
+          reading.state === "rate-limited" || reading.state === "stale") {
+        const previous = performance?.[id];
+        if (previous) next[id] = previous;
+      }
+    }
+    performance = next.ttft || next.tps ? next : undefined;
+    if (binding !== undefined) {
+      recentPerformance.delete(binding);
+      if (performance) {
+        recentPerformance.set(binding, performance);
+        if (recentPerformance.size > 128) {
+          const oldest = recentPerformance.keys().next().value;
+          if (oldest !== undefined) recentPerformance.delete(oldest);
+        }
+      }
+    }
+  }
+
+  function failed(snapshot: Snapshot) {
+    publish(snapshot);
     continuing = false;
     failures++;
     nextReadAt = clock() + (retryDelays[failures - 1] ?? refreshInterval);
@@ -75,7 +106,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
         return;
       }
       failures = 0;
-      current = snapshot;
+      publish(snapshot);
       const cost = snapshot.metrics.cost;
       if (!cost.hasMoreBilling || cost.state === "error") continuing = false;
     }).catch(() => {
@@ -95,6 +126,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
 
   return {
     current: () => current,
+    performance: () => performance,
     status: () => status,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -150,7 +182,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
         notify();
       };
     },
-    invalidate() {
+    invalidate(nextBinding?: string) {
       generation += 1;
       inFlight = undefined;
       nextReadAt = 0;
@@ -158,6 +190,8 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now) {
       continuing = false;
       settleAt = undefined;
       current = emptySnapshot("loading");
+      binding = nextBinding;
+      performance = binding === undefined ? undefined : recentPerformance.get(binding);
       if (visible()) void refresh(true);
       schedule();
       notify();

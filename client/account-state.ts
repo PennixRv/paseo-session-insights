@@ -17,11 +17,6 @@ const unavailable: AccountSnapshot = { state: "error" };
 const blank = (): Reading => ({ checkedAt: -Infinity, observedAt: -Infinity, showAccount: false, members: 0 });
 const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 
-export function currentQuota(reading: AccountSnapshot | undefined, now = Date.now()) {
-  const window = reading?.state === "enabled" && reading.quota.state === "ready" ? reading.quota.data?.window : undefined;
-  return window && window.resetAt * 1000 > now ? window : undefined;
-}
-
 function displayReading(value: Enabled, stale: boolean, reset: boolean, dayChanged: boolean): Enabled {
   return {
     ...value,
@@ -72,7 +67,10 @@ export function createAccountCache(clock = Date.now) {
         if (binding === next) return;
         if (binding) reading.members--;
         for (const [key, previous] of accounts) {
-          if (previous.members === 0 && clock() >= previous.observedAt + retainMs) accounts.delete(key);
+          const resetAt = previous.value?.state === "enabled" ? previous.value.quota.data?.window?.resetAt : undefined;
+          if (previous.members === 0 && clock() >= Math.max(previous.observedAt + retainMs, (resetAt ?? 0) * 1000)) {
+            accounts.delete(key);
+          }
         }
         binding = next;
         reading = local;
@@ -88,7 +86,7 @@ export function createAccountCache(clock = Date.now) {
         const now = clock();
         if (next.state === "error") {
           failedAt = now;
-          if (!binding && reading.value?.state !== "enabled") reading.value = next;
+          if (reading.value?.state !== "enabled") local.value = next;
           notify();
           return;
         }
@@ -100,7 +98,7 @@ export function createAccountCache(clock = Date.now) {
         rebind(nextBinding);
         verifiedAt = now;
         if (next.state === "available") {
-          local.value = available;
+          if (local.value?.state !== "error" && reading.value?.state !== "enabled") local.value = available;
         } else if (next.state !== "enabled" || reading.value?.state !== "forbidden" ||
             now >= reading.checkedAt + refreshMs) {
           reading.value = next;
@@ -124,6 +122,12 @@ export function createAccountCache(clock = Date.now) {
       }
       return {
         snapshot,
+        quota() {
+          if (disposed || reading.value?.state !== "enabled") return undefined;
+          // A previous reading still describes this window after the account overview has expired.
+          const window = reading.value.quota.data?.window;
+          return window && clock() < window.resetAt * 1000 ? window : undefined;
+        },
         subscribe(listener: () => void) {
           listeners.add(listener);
           return () => { listeners.delete(listener); };

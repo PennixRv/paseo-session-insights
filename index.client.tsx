@@ -114,19 +114,21 @@ export default function contribute(client: PluginClientContext) {
       return;
     }
     const runtimeId = agent.runtimeInfo?.sessionId ?? null;
+    const serverId = client.paseo.agents.ref(agent.id).address.serverId;
+    const binding = serverId && runtimeId ? JSON.stringify([serverId, agent.workspaceId, agent.id, runtimeId]) : undefined;
     const running = agent.status === "running";
     const existing = entries.get(agent.id);
     if (existing?.workspaceId === agent.workspaceId) {
       if (existing.runtimeId !== runtimeId) {
         entries.set(agent.id, { ...existing, runtimeId });
-        existing.session.invalidate();
+        existing.session.invalidate(binding);
       }
       existing.session.setRunning(running);
       return;
     }
     remove(agent.id);
     const target = { workspaceId: agent.workspaceId, agentId: agent.id };
-    const session = createSession(() => client.rpc(insightsRpc, target));
+    const session = createSession(() => client.rpc(insightsRpc, target), Date.now, binding);
     session.setRunning(running);
     entries.set(agent.id, { ...target, session, runtimeId });
     pill?.add?.(target);
