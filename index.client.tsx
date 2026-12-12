@@ -31,7 +31,7 @@ export default function contribute(client: PluginClientContext) {
   function Footer(props: PluginSidebarItemProps) {
     const showAccount = useSyncExternalStore(accountView.subscribe, () => accountView.showAccount);
     const compact = props.layout.compact || props.layout.platform !== "web";
-    const account = useAccount(accountView, !compact || showAccount);
+    const account = useAccount(accountView, true);
     const enabled = account !== undefined && account.state !== "disabled";
     const [focused] = useComposers({ focused: true });
     const entry = useSyncExternalStore(subscribe, () => {

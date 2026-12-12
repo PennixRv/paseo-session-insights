@@ -5,8 +5,8 @@ import { Platform, Text, View } from "react-native";
 import { accountTitle } from "../shared/account.ts";
 import type { Target } from "../shared/metrics.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
-import type { AccountView } from "./account-state.ts";
-import { pillLabel } from "./pill-label.ts";
+import { currentQuota, type AccountView } from "./account-state.ts";
+import { pillLabel, quotaIcon } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 
@@ -31,10 +31,11 @@ export function installMobileInsights(
     };
   }
 
-  function Summary(props: PluginHostProps & Target) {
+  function Summary(props: PluginHostProps & Target & { refreshAccount?: boolean }) {
     const { entry, name } = useEntry(props);
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
-    const account = useAccount(accountView, true, !!entry && (online === undefined || online === "online"));
+    const account = useAccount(accountView, true, props.refreshAccount === true && !!entry &&
+      (online === undefined || online === "online"));
     if (!entry) return <Text style={{ color: props.theme.colors.foregroundMuted }}>当前会话已不可用</Text>;
     return <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16, gap: 8 }}>
       {account?.state !== "disabled" && <View style={{ padding: 8, gap: 5, borderBottomWidth: 1,
@@ -63,8 +64,12 @@ export function installMobileInsights(
     function LivePill({ session, host, open }: PluginHostProps & { session: InsightSession; open: () => void }) {
       const snapshot = useSessionMetrics(session, host.id);
       const online = useHosts().find(({ serverId }) => serverId === host.id)?.status;
-      const text = online !== undefined && online !== "online" ? { label: "指标", title } : pillLabel(snapshot);
-      return <ComposerPill icon={icon} {...text} onPress={open} />;
+      const connected = online === undefined || online === "online";
+      const account = useAccount(accountView, true, connected);
+      const used = connected ? currentQuota(account)?.used : undefined;
+      const text = connected ? pillLabel(snapshot) : { label: "指标", title };
+      const quota = used !== undefined ? `七日额度已用 ${Number(used.toFixed(2))}%` : "七日额度不可用";
+      return <ComposerPill icon={quotaIcon(used)} label={text.label} title={`${text.title}，${quota}`} onPress={open} />;
     }
 
     return { dispose };
@@ -78,7 +83,7 @@ export function installMobileInsights(
       const { remove } = client.addComposerPill({
         ...target, id: "session-insights",
         button: { title: "指标", icon,
-          behavior: { kind: "popover", Content: props => <Summary {...props} {...target} /> } },
+          behavior: { kind: "popover", Content: props => <Summary {...props} {...target} refreshAccount /> } },
       });
       legacy.set(target.agentId, remove);
     },

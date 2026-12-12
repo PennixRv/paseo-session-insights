@@ -1,16 +1,38 @@
 import type { AccountSnapshot } from "../shared/account.ts";
 
 const refreshMs = 60_000;
+const retainMs = 2 * refreshMs;
+type Enabled = Extract<AccountSnapshot, { state: "enabled" }>;
 type Read = (statusOnly: boolean) => Promise<AccountSnapshot>;
 type Reading = {
   value?: AccountSnapshot;
   checkedAt: number;
+  observedAt: number;
   showAccount: boolean;
   members: number;
   pending?: Promise<void>;
 };
 const available: AccountSnapshot = { state: "available" };
-const blank = (): Reading => ({ checkedAt: 0, showAccount: false, members: 0 });
+const unavailable: AccountSnapshot = { state: "error" };
+const blank = (): Reading => ({ checkedAt: -Infinity, observedAt: -Infinity, showAccount: false, members: 0 });
+const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+
+export function currentQuota(reading: AccountSnapshot | undefined, now = Date.now()) {
+  const window = reading?.state === "enabled" && reading.quota.state === "ready" ? reading.quota.data?.window : undefined;
+  return window && window.resetAt * 1000 > now ? window : undefined;
+}
+
+function displayReading(value: Enabled, stale: boolean, reset: boolean, dayChanged: boolean): Enabled {
+  return {
+    ...value,
+    quota: stale || reset ? { state: "stale", data: value.quota.data && {
+      ...value.quota.data, window: reset ? null : value.quota.data.window,
+    } } : value.quota,
+    subscription: stale ? { ...value.subscription, state: "stale" } : value.subscription,
+    today: stale || dayChanged ? { state: "stale", data: dayChanged ? undefined : value.today.data } : value.today,
+    week: stale || dayChanged ? { state: "stale", data: dayChanged ? undefined : value.week.data } : value.week,
+  };
+}
 
 export function createAccountCache(clock = Date.now) {
   const accounts = new Map<string, Reading>();
@@ -26,14 +48,30 @@ export function createAccountCache(clock = Date.now) {
       let verifiedAt = -Infinity;
       let pending: Promise<void> | undefined;
       let checking: Promise<AccountSnapshot | undefined> | undefined;
+      let projection: { value: Enabled; stale: boolean; reset: boolean; dayChanged: boolean; snapshot: Enabled } | undefined;
       const snapshot = () => {
         if (disposed) return undefined;
-        if (reading.value?.state === "enabled" && clock() >= reading.checkedAt + 2 * refreshMs) return available;
-        return reading.value ?? local.value;
+        const value = reading.value ?? local.value;
+        if (value?.state !== "enabled") return value;
+        const now = clock();
+        if (now >= reading.observedAt + retainMs) return unavailable;
+        const reset = now >= (value.quota.data?.window?.resetAt ?? Infinity) * 1000;
+        const dayChanged = value.observedAt !== undefined && shanghaiDay.format(value.observedAt) !== shanghaiDay.format(now);
+        const stale = reading.checkedAt !== reading.observedAt;
+        if (!stale && !reset && !dayChanged) return value;
+        // The external store must return the same object until the visible state changes.
+        if (projection?.value !== value || projection.stale !== stale || projection.reset !== reset ||
+            projection.dayChanged !== dayChanged) {
+          projection = { value, stale, reset, dayChanged, snapshot: displayReading(value, stale, reset, dayChanged) };
+        }
+        return projection.snapshot;
       };
       function rebind(next: string | undefined) {
         if (binding === next) return;
-        if (binding && --reading.members === 0) accounts.delete(binding);
+        if (binding) reading.members--;
+        for (const [key, previous] of accounts) {
+          if (previous.members === 0 && clock() >= previous.observedAt + retainMs) accounts.delete(key);
+        }
         binding = next;
         reading = local;
         local.value = undefined;
@@ -45,15 +83,27 @@ export function createAccountCache(clock = Date.now) {
       }
       function apply(next: AccountSnapshot) {
         if (disposed) return;
+        const now = clock();
+        if (next.state === "error") {
+          reading.checkedAt = now;
+          if (reading.value?.state !== "enabled" || now >= reading.observedAt + retainMs) reading.value = next;
+          notify();
+          return;
+        }
         const nextBinding = "binding" in next ? next.binding : undefined;
+        if (binding && binding !== nextBinding && reading.members === 1) {
+          reading.value = undefined;
+          reading.observedAt = -Infinity;
+        }
         rebind(nextBinding);
-        verifiedAt = clock();
+        verifiedAt = now;
         if (next.state === "available") {
-          local.value = next;
+          local.value = available;
         } else if (next.state !== "enabled" || reading.value?.state !== "forbidden" ||
-            verifiedAt >= reading.checkedAt + refreshMs) {
+            now >= reading.checkedAt + refreshMs) {
           reading.value = next;
-          reading.checkedAt = verifiedAt;
+          reading.checkedAt = now;
+          reading.observedAt = next.state === "enabled" ? now : -Infinity;
         }
         notify();
       }
@@ -83,8 +133,12 @@ export function createAccountCache(clock = Date.now) {
         probe,
         refreshDelay: () => {
           if (reading.value?.state !== "enabled") return refreshMs;
-          const due = Math.min(reading.checkedAt, verifiedAt) + refreshMs - clock();
-          return due > 0 ? due : refreshMs;
+          const now = clock();
+          const nextRead = reading.checkedAt + refreshMs;
+          const expires = reading.observedAt + retainMs;
+          const reset = (reading.value.quota.data?.window?.resetAt ?? Infinity) * 1000;
+          return Math.min(nextRead > now ? nextRead - now : refreshMs,
+            expires > now ? expires - now : Infinity, reset > now ? reset - now : Infinity);
         },
         refresh(statusOnly: boolean) {
           if (disposed) return Promise.resolve(undefined);
@@ -98,9 +152,15 @@ export function createAccountCache(clock = Date.now) {
             if (disposed) return;
             if (clock() < reading.checkedAt + refreshMs &&
                 (reading.value?.state === "enabled" || reading.value?.state === "forbidden")) {
+              notify();
               return snapshot();
             }
             if (snapshot()?.state === "disabled" || snapshot()?.state === "missing-key") return snapshot();
+            const joined = reading;
+            if (joined.pending) {
+              await joined.pending;
+              if (disposed || joined === reading && clock() < reading.checkedAt + refreshMs) return snapshot();
+            }
             const selected = reading;
             await (selected.pending ??= load(false).finally(() => { selected.pending = undefined; }));
             return snapshot();
@@ -118,7 +178,7 @@ export function createAccountCache(clock = Date.now) {
 }
 
 // Paseo evaluates one bundle per daemon. The binding shares readings only within this app runtime.
-const cacheKey = Symbol.for("paseo-session-insights/account-cache/v1");
+const cacheKey = Symbol.for("paseo-session-insights/account-cache/v2");
 const app = globalThis as typeof globalThis & { [cacheKey]?: ReturnType<typeof createAccountCache> };
 export const accountCache = app[cacheKey] ??= createAccountCache();
 export type AccountView = ReturnType<typeof accountCache.attach>;

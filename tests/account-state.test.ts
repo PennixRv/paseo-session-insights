@@ -39,7 +39,7 @@ test("a remounted footer immediately restores the same daemon's account view and
 test("a cold refresh waits for a pending status check then publishes the full snapshot", async () => {
   let finish!: (value: AccountSnapshot) => void;
   const status = new Promise<AccountSnapshot>(resolve => { finish = resolve; });
-  const view = createAccountCache().attach(async only => only ? status : account);
+  const view = createAccountCache(() => 100).attach(async only => only ? status : account);
   const previous = view.probe();
   const full = view.refresh(false);
   finish({ state: "available" });
@@ -70,12 +70,89 @@ test("the first frame on another verified daemon shows the same account during r
 
   now += 60_000;
   const refresh = second.refresh(false);
-  assert.equal(second.snapshot(), source);
+  assert.equal(second.snapshot()?.state, "enabled");
   finish({ state: "forbidden", binding });
   await refresh;
   assert.equal(first.snapshot()?.state, "forbidden");
   assert.equal(second.snapshot()?.state, "forbidden");
   assert.equal((await first.refresh(false))?.state, "forbidden");
+  assert.equal(reads, 1);
+});
+
+test("a verified reconnect shows the recent reading, and failed refreshes keep it marked stale only within its limit", async () => {
+  const start = Date.parse("2026-12-12T15:59:30Z");
+  let now = start;
+  const binding = "a".repeat(64);
+  const source: AccountSnapshot = { ...account, binding, observedAt: start, quota: {
+    state: "ready", data: { window: { used: 42, resetAt: start / 1000 + 40 }, cards: null },
+  } };
+  const cache = createAccountCache(() => now);
+  const initial = cache.attach(async only => only ? { state: "available", binding } : source);
+  await initial.refresh(false);
+  initial.dispose();
+  let reads = 0;
+  const reconnect = cache.attach(async only => only ? { state: "available", binding } : (++reads, { state: "error" }));
+  assert.equal(reconnect.snapshot(), undefined);
+  await reconnect.probe();
+  assert.equal(reconnect.snapshot(), source);
+  await reconnect.refresh(false);
+  assert.equal(reads, 0);
+
+  now += 60_000;
+  const refresh = reconnect.refresh(false);
+  assert.equal(reconnect.snapshot()?.state, "enabled");
+  await refresh;
+  const stale = reconnect.snapshot();
+  assert(stale?.state === "enabled");
+  assert.equal(reconnect.snapshot(), stale);
+  assert.equal(stale.subscription.state, "stale");
+  assert.equal(stale.quota.data?.window, null);
+  assert.deepEqual(stale.today, { state: "stale", data: undefined });
+  assert.equal(reads, 1);
+  now += 60_000;
+  assert.equal(reconnect.snapshot()?.state, "error");
+});
+
+test("credentials lost on revalidation cannot reuse an old snapshot on reconnect", async () => {
+  let now = 100;
+  const cache = createAccountCache(() => now);
+  const binding = "a".repeat(64);
+  let revoked = false;
+  const source: AccountSnapshot = { ...account, binding };
+  const view = cache.attach(async statusOnly => revoked ? { state: "missing-key" } :
+    statusOnly ? { state: "available", binding } : source);
+  await view.refresh(false);
+  now += 60_000;
+  revoked = true;
+  await view.refresh(false);
+  assert.equal(view.snapshot()?.state, "missing-key");
+  view.dispose();
+  const reconnect = cache.attach(async () => ({ state: "available", binding }));
+  await reconnect.probe();
+  assert.equal(reconnect.snapshot()?.state, "available");
+});
+
+test("one source changing its configured binding does not leave a concurrent view stuck on the old read", async () => {
+  let now = 100;
+  const cache = createAccountCache(() => now);
+  const original = "a".repeat(64);
+  const replacement = "b".repeat(64);
+  const source = { ...account, binding: original };
+  let swapped = false;
+  let complete!: (value: AccountSnapshot) => void;
+  let reads = 0;
+  const waiting = new Promise<AccountSnapshot>(resolve => { complete = resolve; });
+  const a = cache.attach(async status => status ? { state: "available", binding: original } : swapped ? waiting : source);
+  const b = cache.attach(async status => status ? { state: "available", binding: original } : (++reads, source));
+  await a.refresh(false);
+  await b.probe();
+  now += 60_000;
+  swapped = true;
+  const aRead = a.refresh(false);
+  const bRead = b.refresh(false);
+  complete({ ...source, binding: replacement, plan: "Plus" });
+  await Promise.all([aRead, bRead]);
+  assert(a.snapshot()?.state === "enabled" && b.snapshot() === source);
   assert.equal(reads, 1);
 });
 

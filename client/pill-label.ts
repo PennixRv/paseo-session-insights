@@ -10,7 +10,16 @@ export function pillLabel({ metrics }: Snapshot) {
     parts.push([id === "tps" ? value.replace(/ tok\/s$/, "tps") : value, `${labels[id]} ${value}`]);
   }
   return {
-    label: parts.map(([value]) => value).join("/") || "指标",
+    label: parts.map(([value]) => value).join(" | ") || "指标",
     title: ["会话指标", ...parts.map(([, description]) => description)].join("，"),
   };
+}
+
+export function quotaIcon(used: number | undefined) {
+  if (used === undefined) return "ChartNoAxesColumnIncreasing";
+  const circumference = 2 * Math.PI * 6;
+  const track = '<circle cx="8" cy="8" r="6" stroke-opacity="0.24"/>';
+  const fill = used === 0 ? "" : used === 100 ? '<circle cx="8" cy="8" r="6"/>' :
+    `<circle cx="8" cy="8" r="6" stroke-dasharray="${circumference * used / 100} ${circumference}" transform="rotate(-90 8 8)"/>`;
+  return { svg: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">${track}${fill}</svg>` };
 }
