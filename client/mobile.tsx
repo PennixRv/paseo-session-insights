@@ -7,25 +7,28 @@ import type { Target } from "../shared/metrics.ts";
 import { formatMetric } from "../shared/format.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
 import type { AccountView } from "./account-state.ts";
+import { sameTarget, type SessionBinding } from "./focus.ts";
 import { pillLabel, quotaIcon } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 
-type Entry = Target & { session: InsightSession; runtimeId: string | null };
+type Entry = SessionBinding & { session: InsightSession };
 
 export function installInsightsPill(
   client: PluginClientContext,
   accountView: AccountView,
-  entries: Map<string, Entry>,
+  getEntry: (agentId: string) => Entry | undefined,
   subscribe: (listener: () => void) => () => void,
 ) {
   const mobile = Platform.OS === "ios" || Platform.OS === "android";
   function useEntry({ agentId, workspaceId, host }: Target & PluginHostProps) {
     const agent = useAgent(agentId);
-    const entry = useSyncExternalStore(subscribe, () => entries.get(agentId));
+    const entry = useSyncExternalStore(subscribe, () => getEntry(agentId));
     const name = useWorkspace(agent?.workspace ?? "", workspace => workspace.title?.trim() || workspace.name);
+    const codex = agent?.provider === "codex" && agent.hostId === host.id && agent.workspaceId === workspaceId;
     return {
-      entry: agent?.hostId === host.id && agent.workspaceId === workspaceId && entry?.workspaceId === workspaceId ? entry : undefined,
+      entry: codex && agent.status !== "closed" && entry && sameTarget(entry, host.id, { agentId, workspaceId }) ? entry : undefined,
+      codex,
       name,
     };
   }
@@ -35,7 +38,9 @@ export function installInsightsPill(
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
     const account = useAccount(accountView, true, props.refreshAccount === true && !!entry &&
       (online === undefined || online === "online"));
-    if (!entry) return <Text style={{ color: props.theme.colors.foregroundMuted }}>当前会话已不可用</Text>;
+    if (!entry) return <View style={{ padding: 16 }}>
+      <Text style={{ color: props.theme.colors.foregroundMuted }}>当前会话指标不可用</Text>
+    </View>;
     return <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16, gap: 8 }}>
       {account?.state !== "disabled" && <View style={{ padding: 8, gap: 5, borderBottomWidth: 1,
         borderColor: props.theme.colors.border }}>
@@ -45,7 +50,7 @@ export function installInsightsPill(
         {online && online !== "online" && account?.state === "enabled" &&
           <Text style={{ color: props.theme.colors.foregroundMuted, fontSize: 11 }}>离线 · 上次读数</Text>}
       </View>}
-      <SidebarMetrics {...props} title={name} session={entry.session} codexSessionId={entry.runtimeId} showDetails={false} />
+      <SidebarMetrics {...props} title={name} session={entry.session} />
     </ScrollView>;
   }
 
@@ -56,9 +61,15 @@ export function installInsightsPill(
       id: "session-insights",
       title: messages.message("sheetTitle"),
       Component: props => {
-        const { entry } = useEntry(props);
-        return entry ? <LivePill {...props} session={entry.session}
-          open={mobile ? () => props.openPopover(frame => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />) : undefined} /> : null;
+        const { entry, codex } = useEntry(props);
+        const open = mobile
+          ? () => props.openPopover(frame => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />)
+          : undefined;
+        if (entry) return <LivePill {...props} session={entry.session} open={open} />;
+        return open && codex
+          ? <ComposerPill icon={quotaIcon(undefined)} label={pillLabel(undefined, true).label}
+            title="查看账号和会话汇总" onPress={open} />
+          : null;
       },
     });
 
@@ -74,10 +85,10 @@ export function installInsightsPill(
       const account = useAccount(accountView, true, connected && refresh);
       const used = useSyncExternalStore(accountView.subscribe, accountView.quota)?.used;
       const performance = session.performance();
-      const text = pillLabel(performance);
+      const text = pillLabel(performance, !!open);
       const waiting = (snapshot.metrics.ttft.state === "loading" && !text.label) ||
         (connected && (account === undefined || account.state === "available"));
-      if (waiting || (!text.label && used === undefined)) return null;
+      if (!open && (waiting || (!text.label && used === undefined))) return null;
       const previousQuota = !connected || account?.state !== "enabled" || account.quota.state === "stale";
       const quota = used !== undefined ?
         `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";

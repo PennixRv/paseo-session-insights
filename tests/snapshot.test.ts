@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findFocusedAgent } from "../client/focus.ts";
+import { copyFocusedSessionId, findFocusedAgent, sameTarget, type SessionBinding } from "../client/focus.ts";
 import { createSession } from "../client/session.ts";
 import { fixtureSnapshot } from "../server/fixture.ts";
 import { createSnapshotHandler, type Subject } from "../server/snapshot.ts";
@@ -202,7 +202,7 @@ test("the capsule reopens with the last performance sample while the same sessio
     assert.equal(reopened.performance(), undefined);
     response = Promise.resolve(emptySnapshot("forbidden"));
     reopened.invalidate("continuity-session");
-    assert.equal(reopened.performance()?.ttft?.observedAt, 2);
+    assert.equal(reopened.performance(), undefined);
     await reopened.refresh();
     assert.equal(reopened.performance(), undefined);
   } finally {
@@ -311,66 +311,29 @@ test("idle recovery stops after three retries and reconnecting requests a new re
   }
 });
 
-test("details continue billing at the allowed interval and stop at end, close, background or thread change", async ({ mock }) => {
+test("partial billing keeps its coverage but does not extend polling for an idle session", async ({ mock }) => {
   mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
-  const reads: number[] = [];
-  let pages: "more" | "complete" = "more";
-  let rateLimited = false;
+  let reads = 0;
   const session = createSession(async () => {
-    reads.push(Date.now());
+    reads++;
     const snapshot = fixtureSnapshot(Date.now());
-    const hasMoreBilling = pages === "more" ? true : undefined;
-    snapshot.metrics.cost = rateLimited
-      ? { state: "rate-limited", hasMoreBilling, retryAt: Date.now() + 45_000 }
-      : { ...snapshot.metrics.cost, hasMoreBilling };
+    snapshot.metrics.cost = { state: "partial", value: [{ amount: "2.34", currency: "CRED" }],
+      basis: "部分账本", hasMoreBilling: true };
     return snapshot;
   });
-  const tick = async (ms: number) => {
-    mock.timers.tick(ms);
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-  };
   session.setForeground(true);
   const detach = session.attach();
-  await tick(0);
-  assert.deepEqual(session.status(), { running: false, continuing: false, reading: false });
-  session.continueBilling();
-  rateLimited = true;
-  await tick(15_000);
-  assert.equal(session.status().continuing, true);
-  await tick(44_999);
-  assert.deepEqual(reads, [1_000, 16_000]);
-  rateLimited = false;
-  pages = "complete";
-  await tick(1);
-  assert.equal(session.status().continuing, false);
-  assert.equal(session.current().metrics.cost.hasMoreBilling, undefined);
-  session.continueBilling();
-  await tick(60_000);
-  assert.deepEqual(reads, [1_000, 16_000, 61_000]);
-
-  pages = "more";
-  await session.refresh();
-  await tick(0);
-  session.continueBilling();
-  session.stopBilling();
-  await tick(30_000);
-  assert.equal(reads.length, 4);
-  session.continueBilling();
-  session.setForeground(false);
-  await tick(30_000);
-  assert.equal(reads.length, 4);
-  session.setForeground(true);
-  await tick(0);
-  session.continueBilling();
-  session.invalidate();
-  await tick(0);
-  await tick(30_000);
-  assert.equal(reads.length, 6);
-  session.continueBilling();
-  detach();
-  await tick(30_000);
-  assert.equal(reads.length, 6);
-  session.dispose();
+  try {
+    await session.refresh();
+    assert.equal(session.current().metrics.cost.basis, "部分账本");
+    assert.equal(session.current().metrics.cost.hasMoreBilling, true);
+    mock.timers.tick(60_000);
+    await Promise.resolve();
+    assert.equal(reads, 1);
+  } finally {
+    detach();
+    session.dispose();
+  }
 });
 
 test("left sidebar follows a unique focused handle and hides unmatched or ambiguous readings", () => {
@@ -394,6 +357,37 @@ test("left sidebar follows a unique focused handle and hides unmatched or ambigu
   focused = a;
   handles.set("b", a);
   assert.equal(findFocusedAgent(composers, handles.keys()), null);
+});
+
+test("desktop copy refuses a changed focus, rebinding or a duplicate ID on another host", async () => {
+  const shown: SessionBinding = { serverId: "first", workspaceId: "workspace", agentId: "agent", runtimeId: "codex-thread" };
+  let current: SessionBinding | undefined = shown;
+  const copied: string[] = [];
+  const copy = async (id: string) => { copied.push(id); };
+  assert.equal(sameTarget(shown, "second", shown), false);
+  assert.equal(await copyFocusedSessionId(shown, () => current, copy), "copied");
+  for (const replacement of [undefined, { ...shown, runtimeId: "different-thread" }, { ...shown, serverId: "second" }]) {
+    current = replacement;
+    assert.equal(await copyFocusedSessionId(shown, () => current, copy), "unavailable");
+  }
+  assert.equal(await copyFocusedSessionId(shown, () => shown, async () => { throw Error("Clipboard denied"); }), "denied");
+  assert.deepEqual(copied, ["codex-thread"]);
+});
+
+test("a removed or unauthorized session cannot restore a prior performance sample", async () => {
+  const key = "revoked-performance-sample";
+  const session = createSession(async () => fixtureSnapshot(1), Date.now, key);
+  await session.refresh();
+  session.dispose(true);
+  const removed = createSession(async () => emptySnapshot("unlinked"), Date.now, key);
+  assert.equal(removed.performance(), undefined);
+  await removed.refresh();
+  removed.dispose();
+  const relinked = createSession(async () => fixtureSnapshot(2), Date.now, key);
+  assert.equal(relinked.performance(), undefined);
+  await relinked.refresh();
+  assert.equal(relinked.performance()?.ttft?.observedAt, 2);
+  relinked.dispose(true);
 });
 
 test("daemon coalesces the same subject and discards an in-flight result after a fork", async () => {

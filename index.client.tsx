@@ -1,23 +1,28 @@
 import { useAgent, useComposers, useWorkspace, type PluginClientContext, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import { AccountMetrics, useAccount } from "./client/account.tsx";
 import { accountCache } from "./client/account-state.ts";
-import { findFocusedAgent } from "./client/focus.ts";
+import { copyFocusedSessionId, findFocusedAgent, sameTarget, type SessionBinding } from "./client/focus.ts";
 import { installDelegation } from "./client/delegation.tsx";
 import { installInsightsPill } from "./client/mobile.tsx";
 import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
-import { insightsRpc, type Target } from "./shared/metrics.ts";
+import { insightsRpc } from "./shared/metrics.ts";
 import { accountRpc, accountTitle } from "./shared/account.ts";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
   const delegation = typeof client.addComposerPill === "function" ? installDelegation(client) : null;
-  const entries = new Map<string, Target & {
-    session: InsightSession; runtimeId: string | null;
-  }>();
+  const entries = new Map<string, SessionBinding & { session: InsightSession }>();
+  let directoryReady = false;
+  const getEntry = (id: string) => directoryReady ? entries.get(id) : undefined;
+  function focusedEntry(serverId: string) {
+    const id = findFocusedAgent(client.composers, entries.keys());
+    const entry = id === null ? undefined : getEntry(id);
+    return entry?.serverId === serverId ? entry : undefined;
+  }
   const accountView = accountCache.attach(statusOnly => client.rpc(accountRpc, statusOnly ? { statusOnly: true } : {}));
   void accountView.probe();
   const listeners = new Set<() => void>();
@@ -26,22 +31,20 @@ export default function contribute(client: PluginClientContext) {
     return () => { listeners.delete(listener); };
   };
   const notify = () => { for (const listener of listeners) listener(); };
-  const pill = installInsightsPill(client, accountView, entries, subscribe);
+  const pill = installInsightsPill(client, accountView, getEntry, subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
     const showAccount = useSyncExternalStore(accountView.subscribe, () => accountView.showAccount);
     const compact = props.layout.compact || props.layout.platform !== "web";
+    const toast = useToast();
     const account = useAccount(accountView, true, !compact || showAccount);
     const enabled = account !== undefined && account.state !== "disabled";
     const [focused] = useComposers({ focused: true });
-    const entry = useSyncExternalStore(subscribe, () => {
-      if (!focused) return null;
-      const id = findFocusedAgent(client.composers, entries.keys());
-      return id === null ? null : entries.get(id) ?? null;
-    });
+    const entry = useSyncExternalStore(subscribe, () => focused ? focusedEntry(props.host.id) : undefined);
     const agent = useAgent(entry?.agentId ?? "");
     const workspaceName = useWorkspace(agent?.workspace ?? "", workspace => workspace.title?.trim() || workspace.name);
-    const hasSession = !!entry && !!agent && agent.hostId === props.host.id && agent.workspaceId === entry.workspaceId;
+    const hasSession = !!entry && !!agent && agent.provider === "codex" && agent.status !== "closed" &&
+      sameTarget(entry, agent.hostId, { agentId: agent.id, workspaceId: agent.workspaceId });
     const compactPair = compact && enabled;
     const accountVisible = compact ? compactPair && showAccount : account?.state !== "disabled";
     if (!hasSession && !enabled && !accountVisible) return null;
@@ -63,7 +66,13 @@ export default function contribute(client: PluginClientContext) {
       </View>
     );
     const sessionPanel = hasSession ? <SidebarMetrics key={agent.ref.key} {...props} title={workspaceName}
-      session={entry.session} codexSessionId={entry.runtimeId} visible={sessionVisible}
+      session={entry.session} visible={sessionVisible}
+      copySessionId={props.layout.platform === "web" && entry.runtimeId ? () => {
+        void copyFocusedSessionId(entry, () => focusedEntry(props.host.id), copyText).then(result => {
+          if (result === "copied") toast.show("已复制会话 ID");
+          else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");
+        });
+      } : undefined}
       trailing={compactPair ? <View style={{ width: 48, height: 48 }} /> : null} />
       : compactPair && <View style={{ paddingHorizontal: 8, paddingVertical: 5,
         flexDirection: "row", minHeight: 58, alignItems: "center", justifyContent: "space-between" }}>
@@ -98,10 +107,10 @@ export default function contribute(client: PluginClientContext) {
     title: "会话指标",
     Component: Footer,
   });
-  const remove = (id: string) => {
+  const remove = (id: string, forget = true) => {
     delegation?.remove(id);
     pill?.remove?.(id);
-    entries.get(id)?.session.dispose();
+    entries.get(id)?.session.dispose(forget);
     entries.delete(id);
   };
   const upsert = (agent: {
@@ -115,14 +124,19 @@ export default function contribute(client: PluginClientContext) {
     }
     const runtimeId = agent.runtimeInfo?.sessionId ?? null;
     const serverId = client.paseo.agents.ref(agent.id).address.serverId;
-    const binding = serverId && runtimeId ? JSON.stringify([serverId, agent.workspaceId, agent.id, runtimeId]) : undefined;
+    if (!serverId) {
+      remove(agent.id);
+      return;
+    }
+    const binding = runtimeId ? JSON.stringify([serverId, agent.workspaceId, agent.id, runtimeId]) : undefined;
     const running = agent.status === "running";
     const existing = entries.get(agent.id);
-    if (existing?.workspaceId === agent.workspaceId) {
+    if (existing && sameTarget(existing, serverId, { agentId: agent.id, workspaceId: agent.workspaceId })) {
       if (existing.runtimeId !== runtimeId) {
         entries.set(agent.id, { ...existing, runtimeId });
         existing.session.invalidate(binding);
       }
+      if (!directoryReady) existing.session.setConnected(true);
       existing.session.setRunning(running);
       return;
     }
@@ -130,7 +144,7 @@ export default function contribute(client: PluginClientContext) {
     const target = { workspaceId: agent.workspaceId, agentId: agent.id };
     const session = createSession(() => client.rpc(insightsRpc, target), Date.now, binding);
     session.setRunning(running);
-    entries.set(agent.id, { ...target, session, runtimeId });
+    entries.set(agent.id, { ...target, serverId, session, runtimeId });
     pill?.add?.(target);
     delegation?.add(target.workspaceId, target.agentId);
   };
@@ -142,6 +156,12 @@ export default function contribute(client: PluginClientContext) {
     if (lifetime.signal.aborted || retry) return;
     stopDirectory?.();
     stopDirectory = undefined;
+    directoryReady = false;
+    for (const { session, serverId, workspaceId, agentId, runtimeId } of entries.values()) {
+      session.setConnected(false);
+      session.invalidate(runtimeId ? JSON.stringify([serverId, workspaceId, agentId, runtimeId]) : undefined);
+    }
+    notify();
     retry = setTimeout(() => {
       retry = undefined;
       observeDirectory();
@@ -158,10 +178,11 @@ export default function contribute(client: PluginClientContext) {
           const ids = new Set(snapshot.map(({ agent }) => agent.id));
           for (const id of entries.keys()) if (!ids.has(id)) remove(id);
           for (const { agent } of snapshot) upsert(agent);
+          directoryReady = true;
           notify();
         },
         update: message => {
-          if (lifetime.signal.aborted || message.type !== "agent_update") return;
+          if (lifetime.signal.aborted || !directoryReady || message.type !== "agent_update") return;
           const update = message.payload;
           if (update.kind === "upsert") upsert(update.agent);
           else remove(update.agentId);
@@ -179,7 +200,7 @@ export default function contribute(client: PluginClientContext) {
     accountView.dispose();
     delegation?.dispose();
     unregisterFooter?.();
-    for (const id of entries.keys()) remove(id);
+    for (const id of entries.keys()) remove(id, false);
     pill?.dispose();
     notify();
     listeners.clear();

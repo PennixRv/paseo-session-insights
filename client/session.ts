@@ -23,12 +23,11 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
   let failures = 0;
   let running = false;
   let settleAt: number | undefined;
-  let continuing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let status = { running, continuing, reading: false };
+  let status = { running, reading: false };
 
   function notify() {
-    status = { running, continuing, reading: !!inFlight };
+    status = { running, reading: !!inFlight };
     for (const listener of listeners) listener();
   }
 
@@ -37,9 +36,8 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
 
   function schedule() {
     clearTimeout(timer);
-    if (!visible() || inFlight || (!retrying() && !running && !continuing && settleAt === undefined)) return;
-    const retryAt = continuing && !running ? current.metrics.cost.retryAt ?? 0 : 0;
-    const due = Math.max(nextReadAt, retrying() ? 0 : settleAt ?? 0, retryAt);
+    if (!visible() || inFlight || (!retrying() && !running && settleAt === undefined)) return;
+    const due = Math.max(nextReadAt, retrying() ? 0 : settleAt ?? 0);
     timer = setTimeout(() => {
       if (clock() < due) schedule();
       else void refresh(true);
@@ -73,7 +71,6 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
 
   function failed(snapshot: Snapshot) {
     publish(snapshot);
-    continuing = false;
     failures++;
     nextReadAt = clock() + (retryDelays[failures - 1] ?? refreshInterval);
   }
@@ -107,8 +104,6 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
       }
       failures = 0;
       publish(snapshot);
-      const cost = snapshot.metrics.cost;
-      if (!cost.hasMoreBilling || cost.state === "error") continuing = false;
     }).catch(() => {
       if (disposed || expected !== generation) return;
       failed(emptySnapshot("error"));
@@ -133,18 +128,6 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
       return () => { listeners.delete(listener); };
     },
     refresh: () => refresh(),
-    continueBilling() {
-      if (!visible() || !current.metrics.cost.hasMoreBilling) return;
-      continuing = true;
-      schedule();
-      notify();
-    },
-    stopBilling() {
-      if (!continuing) return;
-      continuing = false;
-      schedule();
-      notify();
-    },
     setRunning(active: boolean) {
       if (running === active) return;
       running = active;
@@ -157,7 +140,6 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
       if (foreground === active) return;
       foreground = active;
       if (active) resume();
-      else continuing = false;
       schedule();
       notify();
     },
@@ -177,26 +159,27 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
       notify();
       return () => {
         readers--;
-        if (!readers) continuing = false;
         schedule();
         notify();
       };
     },
     invalidate(nextBinding?: string) {
+      if (binding !== undefined) recentPerformance.delete(binding);
       generation += 1;
       inFlight = undefined;
       nextReadAt = 0;
       failures = 0;
-      continuing = false;
       settleAt = undefined;
       current = emptySnapshot("loading");
       binding = nextBinding;
-      performance = binding === undefined ? undefined : recentPerformance.get(binding);
+      if (binding !== undefined) recentPerformance.delete(binding);
+      performance = undefined;
       if (visible()) void refresh(true);
       schedule();
       notify();
     },
-    dispose() {
+    dispose(forget = false) {
+      if (forget && binding !== undefined) recentPerformance.delete(binding);
       disposed = true;
       clearTimeout(timer);
       listeners.clear();

@@ -32,6 +32,8 @@ test("missing values are omitted while zero remains a valid reading", () => {
   const iconOnly = { label: "", title: "会话指标" };
   assert.deepEqual(pillLabel(), iconOnly);
   assert.deepEqual(pillLabel(snapshot.metrics), iconOnly);
+  assert.deepEqual(pillLabel(undefined, true), { ...iconOnly, label: "指标" });
+  assert.equal(pillLabel(snapshot.metrics, true).label, "指标");
   snapshot.metrics.ttft = { state: "ready", value: 0 };
-  assert.equal(pillLabel(snapshot.metrics).label, "0ms");
+  assert.equal(pillLabel(snapshot.metrics, true).label, "0ms");
 });

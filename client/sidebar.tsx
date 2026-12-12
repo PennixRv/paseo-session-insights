@@ -1,10 +1,9 @@
 import { useHosts, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Pressable, Text, View } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
 import { detailGroups, labels, type MetricId } from "../shared/metrics.ts";
-import { Details } from "./details.tsx";
 import type { InsightSession } from "./session.ts";
 
 const shortLabels = {
@@ -33,27 +32,22 @@ export function useSessionMetrics(session: InsightSession, hostId: string, visib
 }
 
 export function SidebarMetrics({
-  theme, layout, host, session, title, codexSessionId, trailing, visible = true, showDetails = true,
+  theme, layout, host, session, title, copySessionId, trailing, visible = true,
 }: Pick<PluginSidebarItemProps, "theme" | "layout" | "host"> & {
-  session: InsightSession; title: string | null; codexSessionId: string | null; trailing?: ReactNode;
-  visible?: boolean; showDetails?: boolean;
+  session: InsightSession; title: string | null; copySessionId?: () => void; trailing?: ReactNode;
+  visible?: boolean;
 }) {
   const snapshot = useSessionMetrics(session, host.id, visible);
-  const [open, setOpen] = useState(false);
   const { accent, border, foreground, foregroundMuted } = theme.colors;
   const metricSize = 14;
   const metricInk = { color: foreground, opacity: 0.82 };
   const columnGap = layout.compact ? 28 : 20;
-  const compact = layout.compact || layout.platform !== "web";
-  const detailsSize = { width: compact ? 48 : 36, height: compact ? 48 : 32 };
-  useEffect(() => { if (!visible) setOpen(false); }, [visible]);
   const missing = sessionRowsForStatus(snapshot);
   const status = [
     snapshot.fixture ? "演示数据" : "",
     missing,
     ...detailGroups.flatMap(group => group.ids).flatMap(id => {
       const reading = snapshot.metrics[id];
-      if (id === "cost") return [];
       if (reading.state === "partial") return [`${shortLabels[id]}：${reading.basis ?? "覆盖不完整"}`];
       if (reading.state === "stale") return [`${shortLabels[id]}：已过期`];
       return [];
@@ -79,13 +73,12 @@ export function SidebarMetrics({
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Text testID="insights-sidebar-title" accessibilityRole="header" numberOfLines={1}
           style={{ flex: 1, minWidth: 0, color: foreground, fontSize: 15, fontWeight: "400" }}>{title}</Text>
-        {showDetails && <View style={{ flexDirection: "row", alignItems: "center" }}>
-          {visible ? <Pressable testID="insights-sidebar-details" accessibilityRole="button" accessibilityLabel="会话详情"
-            onPress={() => setOpen(true)} style={{ ...detailsSize, alignItems: "center", justifyContent: "center" }}>
-            <Icon name="List" size={18} color={accent} />
-          </Pressable> : <View style={detailsSize} />}
-          {trailing}
-        </View>}
+        {visible && copySessionId && <Pressable testID="insights-copy-session-id" accessibilityRole="button"
+          accessibilityLabel="复制 Codex 会话 ID" onPress={copySessionId}
+          style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+          <Icon name="Bot" size={18} color={accent} />
+        </Pressable>}
+        {trailing}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         {sessionRows.map((id, index) => (
@@ -107,14 +100,6 @@ export function SidebarMetrics({
         ))}
       </View>
       {!!status && <Text style={{ color: foregroundMuted, fontSize: 11 }}>{status}</Text>}
-      {showDetails && open && visible && <Modal title="会话指标" open onOpenChange={next => {
-        if (!next) session.stopBilling();
-        setOpen(next);
-      }}>
-        <Modal.Content contentContainerStyle={layout.compact ? { paddingHorizontal: 16 } : undefined}>
-          <Details session={session} theme={theme} layout={layout} codexSessionId={codexSessionId} />
-        </Modal.Content>
-      </Modal>}
     </View>
   );
 }

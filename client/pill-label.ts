@@ -1,7 +1,7 @@
 import { formatMetric } from "../shared/format.ts";
 import { labels, type Metric } from "../shared/metrics.ts";
 
-export function pillLabel(performance?: { ttft?: Metric; tps?: Metric }) {
+export function pillLabel(performance?: { ttft?: Metric; tps?: Metric }, summary = false) {
   const parts: [label: string, description: string][] = [];
   for (const id of ["ttft", "tps"] as const) {
     const reading = performance?.[id];
@@ -10,7 +10,7 @@ export function pillLabel(performance?: { ttft?: Metric; tps?: Metric }) {
     parts.push([id === "tps" ? value.replace(/ tok\/s$/, "tps") : value, `${labels[id]} ${value}`]);
   }
   return {
-    label: parts.map(([value]) => value).join(" | "),
+    label: parts.map(([value]) => value).join(" | ") || (summary ? "指标" : ""),
     title: ["会话指标", ...parts.map(([, description]) => description)].join("，"),
   };
 }
