@@ -12,8 +12,6 @@ import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 
 type Entry = Target & { session: InsightSession; runtimeId: string | null };
-const title = "会话指标";
-const icon = "ChartNoAxesColumnIncreasing";
 
 export function installInsightsPill(
   client: PluginClientContext,
@@ -75,7 +73,7 @@ export function installInsightsPill(
       const connected = online === undefined || online === "online";
       const account = useAccount(accountView, true, connected && refresh);
       const used = connected ? currentQuota(account)?.used : undefined;
-      const text = connected ? pillLabel(snapshot) : { label: "指标", title };
+      const text = pillLabel(connected ? snapshot : undefined);
       const quota = used !== undefined ? `七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
       const description = `${text.title}，${quota}`;
       const graphic = quotaIcon(used);
@@ -85,7 +83,8 @@ export function installInsightsPill(
         style={{ maxWidth: 160, minHeight: 26, alignItems: "center", flexDirection: "row",
           gap: 5, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: border }}>
         <View accessible={false} aria-hidden><Icon icon={graphic} size={14} color={foregroundMuted} /></View>
-        <Text numberOfLines={1} style={{ color: foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], flexShrink: 1 }}>{text.label}</Text>
+        {text.label !== "" && <Text numberOfLines={1}
+          style={{ color: foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], flexShrink: 1 }}>{text.label}</Text>}
       </View>;
     }
 
@@ -100,7 +99,7 @@ export function installInsightsPill(
     add(target: Target) {
       const { remove } = client.addComposerPill({
         ...target, id: "session-insights",
-        button: { title: "指标", icon,
+        button: { title: "指标", icon: quotaIcon(undefined),
           behavior: { kind: "popover", Content: props => <Summary {...props} {...target} refreshAccount /> } },
       });
       legacy.set(target.agentId, remove);

@@ -1,25 +1,25 @@
 import { formatMetric } from "../shared/format.ts";
 import { labels, type Snapshot } from "../shared/metrics.ts";
 
-export function pillLabel({ metrics }: Snapshot) {
+export function pillLabel(snapshot?: Snapshot) {
   const parts: [label: string, description: string][] = [];
   for (const id of ["ttft", "tps"] as const) {
-    const reading = metrics[id];
-    if (reading.state !== "ready" && reading.state !== "partial") continue;
+    const reading = snapshot?.metrics[id];
+    if (reading?.state !== "ready" && reading?.state !== "partial") continue;
     const value = formatMetric(id, reading, true);
     parts.push([id === "tps" ? value.replace(/ tok\/s$/, "tps") : value, `${labels[id]} ${value}`]);
   }
   return {
-    label: parts.map(([value]) => value).join(" | ") || "指标",
+    label: parts.map(([value]) => value).join(" | "),
     title: ["会话指标", ...parts.map(([, description]) => description)].join("，"),
   };
 }
 
 export function quotaIcon(used: number | undefined) {
-  if (used === undefined) return "ChartNoAxesColumnIncreasing";
   const circumference = 2 * Math.PI * 6;
-  const track = '<circle cx="8" cy="8" r="6" stroke-opacity="0.24"/>';
-  const fill = used === 0 ? "" : used === 100 ? '<circle cx="8" cy="8" r="6"/>' :
+  const track = used === undefined ? '<circle cx="8" cy="8" r="6" stroke-opacity="0.55" stroke-dasharray="2 2"/>' :
+    '<circle cx="8" cy="8" r="6" stroke-opacity="0.24"/>';
+  const fill = used === undefined || used === 0 ? "" : used === 100 ? '<circle cx="8" cy="8" r="6"/>' :
     `<circle cx="8" cy="8" r="6" stroke-dasharray="${circumference * used / 100} ${circumference}" transform="rotate(-90 8 8)"/>`;
   return { svg: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">${track}${fill}</svg>` };
 }

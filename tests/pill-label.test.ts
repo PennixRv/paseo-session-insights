@@ -17,20 +17,21 @@ test("the mobile pill shows only latency and speed in order with accessible labe
 });
 
 test("quota icon distinguishes unavailable, empty, partial and full", () => {
-  assert.equal(quotaIcon(undefined), "ChartNoAxesColumnIncreasing");
-  for (const [percent, circles] of [[0, 1], [42.37, 2], [100, 2]]) {
+  for (const [percent, circles] of [[undefined, 1], [0, 1], [42.37, 2], [100, 2]] as const) {
     const icon = quotaIcon(percent);
-    assert.equal(typeof icon, "object");
-    if (typeof icon === "string") throw new Error("expected an SVG quota ring");
     assert.equal(findSvgIconProblem(icon.svg), null);
+    assert.match(icon.svg, /viewBox="0 0 16 16"/);
     assert.equal(icon.svg.match(/<circle /g)?.length, circles);
-    assert.equal(icon.svg.includes("stroke-dasharray"), percent > 0 && percent < 100);
+    assert.equal(icon.svg.includes('stroke-dasharray="2 2"'), percent === undefined);
+    assert.equal(icon.svg.includes('transform="rotate'), percent === 42.37);
   }
 });
 
 test("missing values are omitted while zero remains a valid reading", () => {
   const snapshot = emptySnapshot("waiting");
-  assert.equal(pillLabel(snapshot).label, "指标");
+  const iconOnly = { label: "", title: "会话指标" };
+  assert.deepEqual(pillLabel(), iconOnly);
+  assert.deepEqual(pillLabel(snapshot), iconOnly);
   snapshot.metrics.ttft = { state: "ready", value: 0 };
   assert.equal(pillLabel(snapshot).label, "0ms");
 });
