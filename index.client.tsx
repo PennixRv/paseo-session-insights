@@ -73,7 +73,7 @@ export default function contribute(client: PluginClientContext) {
           else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");
         });
       } : undefined}
-      trailing={compactPair ? <View style={{ width: 48, height: 48 }} /> : null} />
+      headerAccessory={switcher(false)} />
       : compactPair && <View style={{ paddingHorizontal: 8, paddingVertical: 5,
         flexDirection: "row", minHeight: 58, alignItems: "center", justifyContent: "space-between" }}>
         <Text style={{ color: props.theme.colors.foregroundMuted, fontSize: 14 }}>没有当前会话</Text>
@@ -91,7 +91,8 @@ export default function contribute(client: PluginClientContext) {
       return <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
         {panel(accountVisible, false, accountPanel)}
         {panel(sessionVisible, true, sessionPanel)}
-        <View style={{ position: "absolute", top: 5, right: 8 }}>{switcher(accountVisible)}</View>
+        {(accountVisible || !hasSession) &&
+          <View style={{ position: "absolute", top: 5, right: 8 }}>{switcher(accountVisible)}</View>}
       </View>;
     }
     return <>

@@ -32,28 +32,16 @@ export function useSessionMetrics(session: InsightSession, hostId: string, visib
 }
 
 export function SidebarMetrics({
-  theme, layout, host, session, title, copySessionId, trailing, visible = true,
+  theme, layout, host, session, title, copySessionId, headerAccessory, visible = true,
 }: Pick<PluginSidebarItemProps, "theme" | "layout" | "host"> & {
-  session: InsightSession; title: string | null; copySessionId?: () => void; trailing?: ReactNode;
+  session: InsightSession; title: string | null; copySessionId?: () => void; headerAccessory?: ReactNode;
   visible?: boolean;
 }) {
   const snapshot = useSessionMetrics(session, host.id, visible);
-  const { accent, border, foreground, foregroundMuted } = theme.colors;
+  const { accent, border, foreground } = theme.colors;
   const metricSize = 14;
   const metricInk = { color: foreground, opacity: 0.82 };
   const columnGap = layout.compact ? 28 : 20;
-  const missing = sessionRowsForStatus(snapshot);
-  const status = [
-    snapshot.fixture ? "演示数据" : "",
-    missing,
-    ...detailGroups.flatMap(group => group.ids).flatMap(id => {
-      const reading = snapshot.metrics[id];
-      if (reading.state === "partial") return [`${shortLabels[id]}：${reading.basis ?? "覆盖不完整"}`];
-      if (reading.state === "stale") return [`${shortLabels[id]}：已过期`];
-      return [];
-    }),
-  ].filter(Boolean).join(" · ");
-
   const renderMetric = (id: MetricId) => {
     const reading = snapshot.metrics[id];
     const value = formatMetric(id, reading, true);
@@ -72,13 +60,14 @@ export function SidebarMetrics({
     <View testID="insights-sidebar" style={{ paddingHorizontal: 8, paddingVertical: 5, gap: 5 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Text testID="insights-sidebar-title" accessibilityRole="header" numberOfLines={1}
+          accessibilityLabel={snapshot.fixture ? [title, "演示数据"].filter(Boolean).join("，") : undefined}
           style={{ flex: 1, minWidth: 0, color: foreground, fontSize: 15, fontWeight: "400" }}>{title}</Text>
+        {headerAccessory}
         {visible && copySessionId && <Pressable testID="insights-copy-session-id" accessibilityRole="button"
           accessibilityLabel="复制 Codex 会话 ID" onPress={copySessionId}
-          style={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
-          <Icon name="Bot" size={18} color={accent} />
+          style={{ width: 44, minHeight: 44, alignItems: "flex-end", justifyContent: "center" }}>
+          <Icon name="Copy" size={18} color={accent} />
         </Pressable>}
-        {trailing}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         {sessionRows.map((id, index) => (
@@ -99,17 +88,6 @@ export function SidebarMetrics({
           </View>
         ))}
       </View>
-      {!!status && <Text style={{ color: foregroundMuted, fontSize: 11 }}>{status}</Text>}
     </View>
   );
-}
-
-function sessionRowsForStatus(snapshot: ReturnType<InsightSession["current"]>) {
-  const ids = [...detailGroups[0].ids, ...detailGroups[1].ids];
-  const problems = ids.filter(id => ["loading", "waiting", "error", "forbidden", "unlinked", "rate-limited"].includes(snapshot.metrics[id].state));
-  if (problems.length === ids.length && problems.every(id => snapshot.metrics[id].state === snapshot.metrics[ids[0]].state)) {
-    return stateLabels[snapshot.metrics[ids[0]].state];
-  }
-  return problems.filter(id => !["loading", "waiting"].includes(snapshot.metrics[id].state))
-    .map(id => `${shortLabels[id]}：${stateLabels[snapshot.metrics[id].state]}`).join(" · ");
 }
