@@ -1,5 +1,5 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { emptySnapshot, insightsRpc } from "./shared/metrics.ts";
+import { emptySnapshot, insightsRpc, sessionInsightsRpc, sessionSnapshot, type Target } from "./shared/metrics.ts";
 import { createLifecycleCchpReader, createLifecycleLocalReader } from "./server/lifecycle-cchp.ts";
 import { readCodex } from "./server/codex.ts";
 import { fixtureSnapshot } from "./server/fixture.ts";
@@ -9,6 +9,8 @@ import { createAccountReader } from "./server/cpa.ts";
 import { accountRpc, type AccountSnapshot } from "./shared/account.ts";
 import { delegationRead } from "./shared/delegation.ts";
 import { readDelegation } from "./server/delegation.ts";
+import { collaborationRpc } from "./shared/collaboration.ts";
+import { createCollaborationReader } from "./server/collaboration.ts";
 
 export default function contribute(server: PluginServerContext) {
   const fixture = process.env.PASEO_SESSION_INSIGHTS_FIXTURE === "1";
@@ -39,13 +41,16 @@ export default function contribute(server: PluginServerContext) {
     const thread = agent.runtimeInfo?.sessionId;
     const { serverId } = handle.address;
     if (!root || !thread || !serverId || agent.cwd !== root) return null;
-    return { root, serverId, args: ["task", "delegation", "--thread", thread, "--server-id", serverId] };
+    return { root, serverId, thread };
   }
   server.handle(delegationRead, async (target, { paseo }) => {
     const scope = await delegateTarget(paseo, target);
     if (!scope) return { version: 1 as const, rows: [] };
-    return readDelegation(await run(scope.args, scope.root, 4000), scope.serverId, paseo.agents);
+    return readDelegation(await run(["task", "delegation", "--thread", scope.thread, "--server-id", scope.serverId],
+      scope.root, 4000), scope.serverId, paseo.agents);
   });
+  const readCollaboration = createCollaborationReader(delegateTarget, run, lifetime.signal);
+  server.handle(collaborationRpc, (target, { paseo }) => readCollaboration(paseo, target));
   function projectProgress(root: string) {
     const existing = progress.get(root);
     const now = Date.now();
@@ -56,7 +61,7 @@ export default function contribute(server: PluginServerContext) {
     progress.set(root, { expires: now + 60_000, read });
     return read;
   }
-  const handler = createSnapshotHandler(async subject => {
+  const handler = createSnapshotHandler(async (subject, includeTeamwork) => {
     if (fixture) return fixtureSnapshot(Date.now());
     const snapshot = emptySnapshot("unsupported");
     if (!subject.threadId) {
@@ -72,12 +77,12 @@ export default function contribute(server: PluginServerContext) {
       codexHome && readCodex(codexHome, subject.threadId, lifetime.signal),
       gateway,
       readWorkflow && subject.workspaceRoot && projectProgress(subject.workspaceRoot),
-      readWorkflow && subject.workspaceRoot && readTeamwork(subject.workspaceRoot, subject.threadId, run),
+      includeTeamwork && readWorkflow && subject.workspaceRoot && readTeamwork(subject.workspaceRoot, subject.threadId, run),
     ]);
     for (const projection of results) if (projection) Object.assign(snapshot.metrics, projection);
     return snapshot;
   });
-  server.handle(insightsRpc, (target, { paseo }) => handler.read(target, async ({ workspaceId, agentId }) => {
+  const resolveSubject = async (paseo: PluginHandlerContext["paseo"], { workspaceId, agentId }: Target) => {
     const handle = paseo.agents.ref(agentId);
     const value = await handle.refresh();
     if (!value || value.agent.id !== agentId || value.agent.workspaceId !== workspaceId ||
@@ -90,7 +95,10 @@ export default function contribute(server: PluginServerContext) {
       workspaceRoot: value.project?.checkout.worktreeRoot ?? value.project?.checkout.mainRepoRoot ??
         value.project?.checkout.cwd ?? null,
     };
-  }, paseo));
+  };
+  server.handle(insightsRpc, (target, { paseo }) => handler.read(target, selected => resolveSubject(paseo, selected), paseo));
+  server.handle(sessionInsightsRpc, async (target, { paseo }) =>
+    sessionSnapshot(await handler.read(target, selected => resolveSubject(paseo, selected), paseo, false)));
   return () => {
     lifetime.abort();
     handler.stop();

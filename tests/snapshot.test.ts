@@ -5,7 +5,23 @@ import { createSession } from "../client/session.ts";
 import { fixtureSnapshot } from "../server/fixture.ts";
 import { createSnapshotHandler, type Subject } from "../server/snapshot.ts";
 import { formatAccountTime, formatMetric } from "../shared/format.ts";
-import { detailGroups, emptySnapshot, metricIds, snapshotSchema, targetSchema } from "../shared/metrics.ts";
+import { detailGroups, emptySnapshot, metricIds, sessionMetricIds, sessionSnapshot, sessionSnapshotSchema, snapshotSchema, targetSchema } from "../shared/metrics.ts";
+
+test("session metrics v2 have no Teamwork fields; old readers retain their original fields", async () => {
+  const target = { workspaceId: "workspace", agentId: "agent" };
+  const resolve = async () => ({ ...target, serverId: "host", threadId: "thread", workspaceRoot: "/project" });
+  const requests: boolean[] = [];
+  const handler = createSnapshotHandler(async (_subject, includeTeamwork) => {
+    requests.push(includeTeamwork);
+    return fixtureSnapshot(100);
+  });
+  const [legacy, current] = await Promise.all([
+    handler.read(target, resolve), handler.read(target, resolve, resolve, false).then(sessionSnapshot),
+  ]);
+  assert.deepEqual(requests, [true, false]);
+  assert.deepEqual(Object.keys(snapshotSchema.parse(legacy).metrics), [...metricIds]);
+  assert.deepEqual(Object.keys(sessionSnapshotSchema.parse(current).metrics), [...sessionMetricIds]);
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -215,7 +231,7 @@ test("an idle session publishes RPC failures and recovers with a fresh reading",
   let calls = 0;
   const session = createSession(async () => {
     if (++calls === 2) throw Error("Disconnected during foreground recovery");
-    if (calls === 3) return emptySnapshot("error");
+    if (calls === 3) return sessionSnapshot(emptySnapshot("error"));
     return fixtureSnapshot(Date.now());
   });
   const tick = async (ms = 0) => {
@@ -231,10 +247,10 @@ test("an idle session publishes RPC failures and recovers with a fresh reading",
     session.setForeground(true);
     await tick();
     assert.equal(calls, 2);
-    assert.deepEqual(session.current(), emptySnapshot("error"));
+    assert.deepEqual(session.current(), sessionSnapshot(emptySnapshot("error")));
     await tick(2_000);
     assert.equal(calls, 3);
-    assert.deepEqual(session.current(), emptySnapshot("error"));
+    assert.deepEqual(session.current(), sessionSnapshot(emptySnapshot("error")));
     await tick(4_000);
     assert.equal(calls, 4);
     assert.equal(session.current().metrics.input.observedAt, 12_000);
@@ -267,7 +283,7 @@ test("failed and throttled refreshes replace old ready values, and relinking rea
     const previous = session.refresh();
     await Promise.resolve();
     session.invalidate();
-    assert.deepEqual(session.current(), emptySnapshot("loading"));
+    assert.deepEqual(session.current(), sessionSnapshot(emptySnapshot("loading")));
     readLate = false;
     response = emptySnapshot("unlinked");
     await session.refresh();

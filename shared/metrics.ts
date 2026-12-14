@@ -6,6 +6,11 @@ export const metricIds = [
   "planning", "inProgress", "completed", "cancelled", "working", "idle", "error", "ended",
 ] as const;
 export type MetricId = typeof metricIds[number];
+export const sessionMetricIds = [
+  "input", "output", "cachedInput", "cache", "compactions", "cost", "ttft", "tps",
+  "planning", "inProgress", "completed", "cancelled",
+] as const satisfies readonly MetricId[];
+export type SessionMetricId = typeof sessionMetricIds[number];
 
 export const labels: Record<MetricId, string> = {
   input: "累计输入（含缓存）", output: "累计输出", cachedInput: "累计缓存输入", cache: "缓存命中", compactions: "已完成压缩",
@@ -47,12 +52,10 @@ export type Metric = z.infer<typeof metric>;
 export type MetricSource = z.infer<typeof sources>;
 export type Unavailable = z.infer<typeof unavailable>;
 
-export const snapshotSchema = z.object({
-  metrics: z.record(z.enum(metricIds), metric),
-  fixture: z.boolean(),
-}).superRefine(({ metrics }, ctx) => {
+function validateMetrics({ metrics }: { metrics: Partial<Record<MetricId, Metric>> }, ctx: z.RefinementCtx) {
   for (const id of metricIds) {
     const reading = metrics[id];
+    if (!reading) continue;
     if ((reading.hasMoreBilling && id !== "cost") ||
         (reading.retryAt !== undefined && reading.state !== "rate-limited")) {
       ctx.addIssue({ code: "custom", path: ["metrics", id], message: "unexpected metric metadata" });
@@ -64,8 +67,17 @@ export const snapshotSchema = z.object({
         id === "ttft" || id === "tps" || Number.isSafeInteger(value));
     if (!correct) ctx.addIssue({ code: "custom", path: ["metrics", id, "value"], message: "unexpected metric value" });
   }
-});
+}
+export const snapshotSchema = z.object({
+  metrics: z.record(z.enum(metricIds), metric),
+  fixture: z.boolean(),
+}).superRefine(validateMetrics);
 export type Snapshot = z.infer<typeof snapshotSchema>;
+export const sessionSnapshotSchema = z.object({
+  metrics: z.record(z.enum(sessionMetricIds), metric),
+  fixture: z.boolean(),
+}).superRefine(validateMetrics);
+export type SessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
 export const targetSchema = z.object({
   workspaceId: z.string().min(1).max(128),
   agentId: z.string().min(1).max(128),
@@ -73,6 +85,14 @@ export const targetSchema = z.object({
 export type Target = z.infer<typeof targetSchema>;
 
 export const insightsRpc = defineRpc({ name: "insights.snapshot", input: targetSchema, output: snapshotSchema });
+export const sessionInsightsRpc = defineRpc({
+  name: "insights.snapshot.v2", input: targetSchema, output: sessionSnapshotSchema,
+});
+
+export function sessionSnapshot(snapshot: Snapshot): SessionSnapshot {
+  const metrics = Object.fromEntries(sessionMetricIds.map(id => [id, snapshot.metrics[id]])) as SessionSnapshot["metrics"];
+  return { metrics, fixture: snapshot.fixture };
+}
 
 export function emptySnapshot(state: Unavailable): Snapshot {
   return { metrics: Object.fromEntries(metricIds.map(id => [id, { state }])) as Snapshot["metrics"], fixture: false };

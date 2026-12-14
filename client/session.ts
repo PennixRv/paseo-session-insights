@@ -1,4 +1,4 @@
-import { emptySnapshot, metricIds, type Metric, type Snapshot } from "../shared/metrics.ts";
+import { emptySnapshot, sessionMetricIds, sessionSnapshot, type Metric, type SessionSnapshot } from "../shared/metrics.ts";
 
 const refreshInterval = 15_000;
 const settleDelay = 5_000;
@@ -9,8 +9,8 @@ const performanceKey = Symbol.for("paseo-session-insights/performance-cache/v1")
 const app = globalThis as typeof globalThis & { [performanceKey]?: Map<string, Performance> };
 const recentPerformance = app[performanceKey] ??= new Map<string, Performance>();
 
-export function createSession(read: () => Promise<Snapshot>, clock = Date.now, binding?: string) {
-  let current = emptySnapshot("loading");
+export function createSession(read: () => Promise<SessionSnapshot>, clock = Date.now, binding?: string) {
+  let current = sessionSnapshot(emptySnapshot("loading"));
   let performance = binding === undefined ? undefined : recentPerformance.get(binding);
   const listeners = new Set<() => void>();
   let readers = 0;
@@ -44,7 +44,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
     }, Math.min(2_147_483_647, Math.max(0, due - clock())));
   }
 
-  function publish(snapshot: Snapshot) {
+  function publish(snapshot: SessionSnapshot) {
     current = snapshot;
     const next: Performance = {};
     for (const id of performanceIds) {
@@ -69,7 +69,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
     }
   }
 
-  function failed(snapshot: Snapshot) {
+  function failed(snapshot: SessionSnapshot) {
     publish(snapshot);
     failures++;
     nextReadAt = clock() + (retryDelays[failures - 1] ?? refreshInterval);
@@ -98,7 +98,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
       if (disposed || expected !== generation) return;
       const state = snapshot.metrics.input.state;
       if ((state === "error" || state === "unlinked" || state === "rate-limited") &&
-          metricIds.every(id => snapshot.metrics[id].state === state && !("value" in snapshot.metrics[id]))) {
+          sessionMetricIds.every(id => snapshot.metrics[id].state === state && !("value" in snapshot.metrics[id]))) {
         failed(snapshot);
         return;
       }
@@ -106,7 +106,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
       publish(snapshot);
     }).catch(() => {
       if (disposed || expected !== generation) return;
-      failed(emptySnapshot("error"));
+      failed(sessionSnapshot(emptySnapshot("error")));
     }).finally(() => {
       if (inFlight === request) {
         inFlight = undefined;
@@ -170,7 +170,7 @@ export function createSession(read: () => Promise<Snapshot>, clock = Date.now, b
       nextReadAt = 0;
       failures = 0;
       settleAt = undefined;
-      current = emptySnapshot("loading");
+      current = sessionSnapshot(emptySnapshot("loading"));
       binding = nextBinding;
       if (binding !== undefined) recentPerformance.delete(binding);
       performance = undefined;

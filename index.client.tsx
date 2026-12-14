@@ -5,16 +5,15 @@ import { Pressable, Text, View } from "react-native";
 import { AccountMetrics, useAccount } from "./client/account.tsx";
 import { accountCache } from "./client/account-state.ts";
 import { copyFocusedSessionId, findFocusedAgent, sameTarget, type SessionBinding } from "./client/focus.ts";
-import { installDelegation } from "./client/delegation.tsx";
+import { installCollaboration } from "./client/collaboration.tsx";
 import { installInsightsPill } from "./client/mobile.tsx";
 import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
-import { insightsRpc } from "./shared/metrics.ts";
+import { sessionInsightsRpc } from "./shared/metrics.ts";
 import { accountRpc, accountTitle } from "./shared/account.ts";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
-  const delegation = typeof client.addComposerPill === "function" ? installDelegation(client) : null;
   const entries = new Map<string, SessionBinding & { session: InsightSession }>();
   let directoryReady = false;
   const getEntry = (id: string) => directoryReady ? entries.get(id) : undefined;
@@ -32,6 +31,7 @@ export default function contribute(client: PluginClientContext) {
   };
   const notify = () => { for (const listener of listeners) listener(); };
   const pill = installInsightsPill(client, accountView, getEntry, subscribe);
+  const collaboration = installCollaboration(client, getEntry, subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
     const showAccount = useSyncExternalStore(accountView.subscribe, () => accountView.showAccount);
@@ -114,7 +114,7 @@ export default function contribute(client: PluginClientContext) {
     Component: Footer,
   });
   const remove = (id: string, forget = true) => {
-    delegation?.remove(id);
+    collaboration.remove(id);
     pill?.remove?.(id);
     entries.get(id)?.session.dispose(forget);
     entries.delete(id);
@@ -139,7 +139,9 @@ export default function contribute(client: PluginClientContext) {
     const existing = entries.get(agent.id);
     if (existing && sameTarget(existing, serverId, { agentId: agent.id, workspaceId: agent.workspaceId })) {
       if (existing.runtimeId !== runtimeId) {
-        entries.set(agent.id, { ...existing, runtimeId });
+        const bindingEntry = { ...existing, runtimeId };
+        entries.set(agent.id, bindingEntry);
+        collaboration.set(bindingEntry);
         existing.session.invalidate(binding);
       }
       if (!directoryReady) existing.session.setConnected(true);
@@ -148,11 +150,12 @@ export default function contribute(client: PluginClientContext) {
     }
     remove(agent.id);
     const target = { workspaceId: agent.workspaceId, agentId: agent.id };
-    const session = createSession(() => client.rpc(insightsRpc, target), Date.now, binding);
+    const session = createSession(() => client.rpc(sessionInsightsRpc, target), Date.now, binding);
     session.setRunning(running);
-    entries.set(agent.id, { ...target, serverId, session, runtimeId });
+    const entry = { ...target, serverId, session, runtimeId };
+    entries.set(agent.id, entry);
     pill?.add?.(target);
-    delegation?.add(target.workspaceId, target.agentId);
+    collaboration.set(entry);
   };
 
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -204,7 +207,7 @@ export default function contribute(client: PluginClientContext) {
     clearTimeout(retry);
     stopDirectory?.();
     accountView.dispose();
-    delegation?.dispose();
+    collaboration.dispose();
     unregisterFooter?.();
     for (const id of entries.keys()) remove(id, false);
     pill?.dispose();

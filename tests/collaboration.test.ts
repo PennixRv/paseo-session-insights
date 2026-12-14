@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { observeCollaboration } from "../client/collaboration-state.ts";
+import { createCollaborationReader } from "../server/collaboration.ts";
+import { unavailableCollaboration } from "../shared/collaboration.ts";
+
+const target = { agentId: "controller", workspaceId: "parent" };
+const start = { root: "/project", serverId: "host", thread: "thread" };
+const childId = "child-id";
+const attempt = "1".repeat(32);
+const digest = "2".repeat(64);
+const delegation = {
+  version: 2, owner: start.thread, serverId: start.serverId, controller: "parent-task", observedAt: 1, coverage: "complete", more: false,
+  rows: [{ childId, task: "child", title: "工作包", attempt, stage: "candidate", agentId: "child-agent", workspaceId: "child-workspace",
+    binding: digest, control: digest, serverId: start.serverId, reconciling: false,
+    archived: false, archiveable: false, evidence: ".trellis/tasks/child" }],
+};
+function fakePaseo(getAttempt: () => string, status = "idle") {
+  return { agents: { ref(id: string) {
+    return { address: { serverId: "host", agentId: id },
+      refresh: async () => ({ agent: {
+        id, status, archivedAt: null, workspaceId: "child-workspace",
+        labels: { "trellis.attempt": getAttempt(), "trellis.control": digest, "trellis.child": childId },
+      } }) };
+  } } } as unknown as PluginHandlerContext["paseo"];
+}
+
+test("two callers share a read; a replaced attempt cannot open its old conversation", async () => {
+  let activeAttempt = attempt;
+  let calls = 0;
+  const paseo = fakePaseo(() => activeAttempt);
+  const read = createCollaborationReader(async () => start, async args => {
+    calls++;
+    if (args[0] === "task") return delegation;
+    throw new Error("teamwork read unavailable");
+  }, new AbortController().signal);
+  const [one, two] = await Promise.all([read(paseo, target), read(paseo, target)]);
+  assert.equal(calls, 2);
+  assert.equal(one, two);
+  assert.equal(one.delegation.rows[0].conversation?.agentId, "child-agent");
+  assert.equal(one.delegation.counts.candidate, 1);
+  assert.equal(one.teamwork.coverage, "unavailable");
+  activeAttempt = "3".repeat(32);
+  const replaced = await read(paseo, target);
+  assert.equal(replaced.delegation.rows[0].conversation, null);
+  assert.equal(replaced.delegation.rows[0].evidence, ".trellis/tasks/child");
+});
+
+test("changed controller thread discards both projections and never exposes stale rows", async () => {
+  let observations = 0;
+  const read = createCollaborationReader(async () => observations++ === 0 ? start : { ...start, thread: "next" },
+    async () => delegation, new AbortController().signal);
+  const result = await read(fakePaseo(() => attempt), target);
+  assert.equal(result.thread, null);
+  assert.equal(result.delegation.rows.length, 0);
+  assert.equal(result.teamwork.coverage, "unavailable");
+});
+
+test("two mounted pills and the panel share the observer and hidden reads cannot publish", async () => {
+  let resolve!: (value: ReturnType<typeof unavailableCollaboration>) => void;
+  let calls = 0;
+  const observer = observeCollaboration(start.thread, () => {
+    calls++;
+    return new Promise(complete => { resolve = complete; });
+  });
+  const first = observer.attach();
+  const second = observer.attach();
+  const reading = observer.refresh();
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  first();
+  second();
+  resolve(unavailableCollaboration(start.thread));
+  assert.equal((await reading).stale, true);
+  assert.equal(observer.get().value, undefined);
+  observer.dispose();
+});
+
+test("remount waits for the old request and obtains a fresh view without a second in-flight read", async () => {
+  const pending: ((value: ReturnType<typeof unavailableCollaboration>) => void)[] = [];
+  const observer = observeCollaboration(start.thread,
+    () => new Promise(complete => { pending.push(complete); }));
+  const first = observer.attach();
+  const oldRequest = observer.refresh();
+  await Promise.resolve();
+  first();
+  const reopened = observer.attach();
+  assert.equal(pending.length, 1);
+  pending[0](unavailableCollaboration(start.thread, 1));
+  await oldRequest;
+  assert.equal(pending.length, 2);
+  assert.equal(observer.get().value, undefined);
+  const freshRequest = observer.refresh();
+  pending[1](unavailableCollaboration(start.thread, 2));
+  assert.equal((await freshRequest).value?.delegation.observedAt, 2);
+  reopened();
+  observer.dispose();
+});

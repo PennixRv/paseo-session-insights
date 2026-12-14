@@ -5,7 +5,7 @@ export type Subject = Target & {
   threadId: string | null;
   workspaceRoot: string | null;
 };
-type ReadSources = (subject: Subject) => Promise<Snapshot>;
+type ReadSources = (subject: Subject, includeTeamwork: boolean) => Promise<Snapshot>;
 type ResolveSubject = (target: Target) => Promise<Subject | null>;
 
 function key(subject: Subject): string {
@@ -23,7 +23,7 @@ export function createSnapshotHandler(readSources: ReadSources) {
     stop() {
       stopped = true;
     },
-    async read(target: Target, resolve: ResolveSubject, scope: object = resolve): Promise<Snapshot> {
+    async read(target: Target, resolve: ResolveSubject, scope: object = resolve, includeTeamwork = true): Promise<Snapshot> {
       if (stopped) return emptySnapshot("error");
       try {
         let state = scopes.get(scope);
@@ -41,15 +41,16 @@ export function createSnapshotHandler(readSources: ReadSources) {
         const initial = await pending;
         if (!initial) return emptySnapshot("unlinked");
         if (stopped) return emptySnapshot("error");
-        const id = key(initial);
+        const initialBinding = key(initial);
+        const id = `${includeTeamwork}:${initialBinding}`;
         let promise = active.get(id);
         if (!promise) {
           if (activeCount >= 8) return emptySnapshot("rate-limited");
-          promise = readSources(initial).then(async value => {
+          promise = readSources(initial, includeTeamwork).then(async value => {
             const result = snapshotSchema.parse(value);
             if (stopped) return emptySnapshot("unlinked");
             const final = await resolve(target);
-            return !stopped && final && id === key(final) ? result : emptySnapshot("unlinked");
+            return !stopped && final && initialBinding === key(final) ? result : emptySnapshot("unlinked");
           }).finally(() => {
             active.delete(id);
             activeCount--;

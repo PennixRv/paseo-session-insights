@@ -3,12 +3,12 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Pressable, Text, View } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
-import { detailGroups, labels, type MetricId } from "../shared/metrics.ts";
+import { detailGroups, labels, type MetricId, type SessionMetricId } from "../shared/metrics.ts";
 import type { InsightSession } from "./session.ts";
 
 const shortLabels = {
   input: "输入", output: "输出", cachedInput: "缓存输入", cache: labels.cache, compactions: "压缩", cost: "已结算",
-  ttft: "首 token", tps: "输出速率", planning: "规划", inProgress: "进行", completed: "完成", cancelled: "取消",
+  ttft: "首 token", tps: "输出速率", planning: "计划", inProgress: "进行", completed: "完成", cancelled: "取消",
   working: "执行", idle: "空闲", error: "出错", ended: labels.ended,
 } satisfies Record<MetricId, string>;
 
@@ -42,7 +42,7 @@ export function SidebarMetrics({
   const metricSize = 14;
   const metricInk = { color: foreground, opacity: 0.82 };
   const columnGap = layout.compact ? 28 : 20;
-  const renderMetric = (id: MetricId) => {
+  const renderMetric = (id: SessionMetricId) => {
     const reading = snapshot.metrics[id];
     const value = formatMetric(id, reading, true);
     return (
@@ -77,16 +77,24 @@ export function SidebarMetrics({
           }}>{renderMetric(id)}</View>
         ))}
       </View>
-      <View testID="insights-workflow-section" style={{ flexDirection: "row", gap: columnGap,
-        borderTopColor: border, borderTopWidth: 1, paddingTop: 5 }}>
-        {detailGroups.slice(2).map((group, index) => (
-          <View key={group.title} style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text accessibilityRole="header" style={{ color: foreground, fontSize: metricSize, fontWeight: "400" }}>
-              {index === 0 ? "Trellis" : "Teamwork"}
-            </Text>
-            {group.ids.map(renderMetric)}
-          </View>
-        ))}
+      <View testID="insights-workflow-section" style={{
+        borderTopColor: border, borderTopWidth: 1, paddingTop: 5, gap: 3 }}>
+        <Text accessibilityRole="header" style={{ color: foreground, fontSize: metricSize, fontWeight: "400" }}>
+          Trellis
+        </Text>
+        <View style={{ flexDirection: "row", gap: 4 }}>
+          {detailGroups[2].ids.map(id => {
+            const reading = snapshot.metrics[id];
+            const value = formatMetric(id, reading, true);
+            return <View key={id} testID={`insights-sidebar-metric-${id}`} accessible
+              accessibilityLabel={[shortLabels[id], formatMetric(id, reading), stateLabels[reading.state]].filter(Boolean).join("，")}
+              style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ ...metricInk, fontSize: metricSize, fontVariant: ["tabular-nums"], textAlign: "left" }}>
+                {shortLabels[id]}{" "}{value}
+              </Text>
+            </View>;
+          })}
+        </View>
       </View>
     </View>
   );
