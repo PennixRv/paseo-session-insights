@@ -89,7 +89,7 @@ export function AccountMetrics({ reading, theme, reserveLayout = false }: Pick<P
       <View key={label} accessible accessibilityLabel={header ? "指标，今日，七日，30 日" : [spokenLabel, ...description].join("，")}
         style={{ paddingVertical: header ? 5 : 2,
           ...(header ? { marginTop: 5, borderColor: border, borderTopWidth: 1, borderBottomWidth: 1 } : {}) }}>
-        <MetricRow gap={8}>
+        <MetricRow>
           <MetricText theme={theme} cell heading={header}>{label}</MetricText>
           {values.map((value, index) => <MetricText key={periods[index]} theme={theme} numeric cell heading={header}>{value}</MetricText>)}
         </MetricRow>
@@ -103,7 +103,7 @@ export function AccountMetrics({ reading, theme, reserveLayout = false }: Pick<P
     ["缓存额度", usage.map(v => v?.cache == null ? unavailable : formatMetric("cache", { state: "ready", value: v.cache }))],
   ] as const;
   const tableChars = Math.max(0, ...rows.flatMap(([, values]) => values.map(value => value.length)));
-  const stacked = width > 0 && width / fontScale < Math.max(236, 86 + 3 * Math.max(44, tableChars * 7.8));
+  const stacked = width > 0 && width / fontScale < Math.max(236, 102 + 3 * Math.max(44, tableChars * 7.8));
   return (
     <View testID="insights-account" onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ gap: 6 }}>
       <MetricRow><MetricPair theme={theme} label="七日额度" value={window ? `${percent} 已用` : unavailable} /></MetricRow>
