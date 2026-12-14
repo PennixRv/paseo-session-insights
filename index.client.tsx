@@ -11,6 +11,7 @@ import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
 import { sessionInsightsRpc } from "./shared/metrics.ts";
 import { accountRpc, accountTitle } from "./shared/account.ts";
+import { metricInset } from "./client/metric-grid.tsx";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
@@ -58,7 +59,7 @@ export default function contribute(client: PluginClientContext) {
       <Icon name="ArrowLeftRight" size={18} color={props.theme.colors.accent} />
     </Pressable>;
     const accountPanel = (accountVisible || compactPair) && (
-      <View style={{ paddingHorizontal: 8, paddingVertical: 5, gap: 5 }}>
+      <View style={{ paddingHorizontal: metricInset, paddingVertical: 7, gap: 7 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <Text testID="insights-account-title" accessibilityRole="header"
             style={{ flexShrink: 1, color: props.theme.colors.foreground, fontSize: 15, fontWeight: "400" }}>{accountTitle(account)}</Text>
@@ -103,7 +104,7 @@ export default function contribute(client: PluginClientContext) {
     return <View>
       {topDivider}
       {accountPanel}
-      {accountVisible && hasSession && <View testID="insights-panel-divider" style={dividerStyle} />}
+      {accountVisible && hasSession && <View testID="insights-panel-divider" style={[dividerStyle, { marginHorizontal: metricInset }]} />}
       {sessionPanel}
     </View>;
   }

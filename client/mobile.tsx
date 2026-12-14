@@ -11,6 +11,7 @@ import { sameTarget, type SessionBinding } from "./focus.ts";
 import { pillLabel, quotaIcon } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
+import { metricInset } from "./metric-grid.tsx";
 
 type Entry = SessionBinding & { session: InsightSession };
 
@@ -41,15 +42,15 @@ export function installInsightsPill(
     if (!entry) return <View style={{ padding: 16 }}>
       <Text style={{ color: props.theme.colors.foregroundMuted }}>当前会话指标不可用</Text>
     </View>;
-    return <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16, gap: 8 }}>
-      {account?.state !== "disabled" && <View style={{ padding: 8, gap: 5, borderBottomWidth: 1,
-        borderColor: props.theme.colors.border }}>
+    return <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16, gap: 6 }}>
+      {account?.state !== "disabled" && <View style={{ paddingHorizontal: metricInset, paddingVertical: 8, gap: 7 }}>
         <Text testID="insights-account-title" accessibilityRole="header"
           style={{ color: props.theme.colors.foreground, fontSize: 15 }}>{accountTitle(account)}</Text>
         <AccountMetrics theme={props.theme} reading={account} />
         {online && online !== "online" && account?.state === "enabled" &&
           <Text style={{ color: props.theme.colors.foregroundMuted, fontSize: 11 }}>离线 · 上次读数</Text>}
       </View>}
+      {account?.state !== "disabled" && <View style={{ marginHorizontal: metricInset, height: 1, backgroundColor: props.theme.colors.border }} />}
       <SidebarMetrics {...props} title={name} session={entry.session} />
     </ScrollView>;
   }

@@ -5,6 +5,7 @@ import { AppState, Pressable, Text, View } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
 import { detailGroups, labels, type MetricId, type SessionMetricId } from "../shared/metrics.ts";
 import type { InsightSession } from "./session.ts";
+import { MetricPair, MetricRow, metricInset } from "./metric-grid.tsx";
 
 const shortLabels = {
   input: "输入", output: "输出", cachedInput: "缓存输入", cache: labels.cache, compactions: "压缩", cost: "已结算",
@@ -40,28 +41,17 @@ export function SidebarMetrics({
   const snapshot = useSessionMetrics(session, host.id, visible);
   const { accent, border, foreground } = theme.colors;
   const metricSize = 14;
-  const metricInk = { color: foreground, opacity: 0.82 };
-  const columnGap = layout.compact ? 28 : 20;
-  const column = (index: number) => ({
-    width: "50%" as const,
-    ...(index % 2 === 0 ? { paddingRight: columnGap / 2 } : { paddingLeft: columnGap / 2 }),
-  });
-  const renderMetric = (id: SessionMetricId) => {
+  const renderMetric = (id: SessionMetricId, short = false) => {
     const reading = snapshot.metrics[id];
     const value = formatMetric(id, reading, true);
-    return (
-      <View key={id} testID={`insights-sidebar-metric-${id}`} accessible
-        accessibilityLabel={[labels[id], value, stateLabels[reading.state], reading.basis].filter(Boolean).join("，")}
-        style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: 5 }}>
-        <Text style={{ ...metricInk, fontSize: metricSize, flexShrink: 1 }}>{shortLabels[id]}</Text>
-        <Text style={{ ...metricInk, fontSize: metricSize, fontVariant: ["tabular-nums"] }}>{value}</Text>
-      </View>
-    );
+    return <MetricPair key={id} testID={`insights-sidebar-metric-${id}`} theme={theme} label={shortLabels[id]} value={value}
+      description={[short ? shortLabels[id] : labels[id], short ? formatMetric(id, reading) : value,
+        stateLabels[reading.state], reading.basis].filter(Boolean).join("，")} />;
   };
   const sessionRows = [...detailGroups[0].ids, ...detailGroups[1].ids];
 
   return (
-    <View testID="insights-sidebar" style={{ paddingHorizontal: 8, paddingVertical: 5, gap: 5 }}>
+    <View testID="insights-sidebar" style={{ paddingHorizontal: metricInset, paddingVertical: 7, gap: 7 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Text testID="insights-sidebar-title" accessibilityRole="header" numberOfLines={1}
           accessibilityLabel={snapshot.fixture ? [title, "演示数据"].filter(Boolean).join("，") : undefined}
@@ -73,34 +63,16 @@ export function SidebarMetrics({
           <Icon name="Copy" size={18} color={accent} />
         </Pressable>}
       </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-        {sessionRows.map((id, index) => (
-          <View key={id} style={[column(index), { paddingBottom: 3 }]}>{renderMetric(id)}</View>
-        ))}
+      <View style={{ gap: 4 }}>
+        {sessionRows.filter((_, i) => i % 2 === 0).map((id, i) =>
+          <MetricRow key={id}>{renderMetric(id)}{renderMetric(sessionRows[i * 2 + 1])}</MetricRow>)}
       </View>
       <View testID="insights-workflow-section" style={{
         borderTopColor: border, borderTopWidth: 1, paddingTop: 8, paddingBottom: 5, gap: 6 }}>
         <Text accessibilityRole="header" style={{ color: foreground, fontSize: metricSize, fontWeight: "500" }}>
           Trellis
         </Text>
-        <View style={{ flexDirection: "row", gap: layout.compact ? 16 : 18 }}>
-          {detailGroups[2].ids.map(id => {
-            const reading = snapshot.metrics[id];
-            const value = formatMetric(id, reading, true);
-            return <View key={id} testID={`insights-sidebar-metric-${id}`} accessible
-              accessibilityLabel={[shortLabels[id], formatMetric(id, reading), stateLabels[reading.state]].filter(Boolean).join("，")}
-              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "baseline",
-                justifyContent: "space-between", gap: 4 }}>
-              <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: metricSize, flexShrink: 0 }}>
-                {shortLabels[id]}
-              </Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
-                style={{ color: foreground, fontSize: metricSize, flexShrink: 1, textAlign: "right", fontVariant: ["tabular-nums"] }}>
-                {value}
-              </Text>
-            </View>;
-          })}
-        </View>
+        <MetricRow>{detailGroups[2].ids.map(id => renderMetric(id, true))}</MetricRow>
       </View>
     </View>
   );
