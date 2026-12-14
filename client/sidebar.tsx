@@ -83,20 +83,23 @@ export function SidebarMetrics({
         <Text accessibilityRole="header" style={{ color: foreground, fontSize: metricSize, fontWeight: "500" }}>
           Trellis
         </Text>
-        <View style={{ flexDirection: "row" }}>
-          {[0, 2].map(start => <View key={start} style={[column(start / 2), { flexDirection: "row", gap: 4 }]}>
-            {detailGroups[2].ids.slice(start, start + 2).map(id => {
-              const reading = snapshot.metrics[id];
-              const value = formatMetric(id, reading, true);
-              return <View key={id} testID={`insights-sidebar-metric-${id}`} accessible
-                accessibilityLabel={[shortLabels[id], formatMetric(id, reading), stateLabels[reading.state]].filter(Boolean).join("，")}
-                style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: metricSize, textAlign: "left" }}>
-                  {shortLabels[id]}{"\u00a0"}<Text style={{ color: foreground, fontWeight: "500", fontVariant: ["tabular-nums"] }}>{value}</Text>
-                </Text>
-              </View>;
-            })}
-          </View>)}
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          {detailGroups[2].ids.map(id => {
+            const reading = snapshot.metrics[id];
+            const value = formatMetric(id, reading, true);
+            return <View key={id} testID={`insights-sidebar-metric-${id}`} accessible
+              accessibilityLabel={[shortLabels[id], formatMetric(id, reading), stateLabels[reading.state]].filter(Boolean).join("，")}
+              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "baseline",
+                justifyContent: "space-between", gap: 4 }}>
+              <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: metricSize, flexShrink: 0 }}>
+                {shortLabels[id]}
+              </Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
+                style={{ color: foreground, fontSize: metricSize, flexShrink: 1, textAlign: "right", fontVariant: ["tabular-nums"] }}>
+                {value}
+              </Text>
+            </View>;
+          })}
         </View>
       </View>
     </View>
