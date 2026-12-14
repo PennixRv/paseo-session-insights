@@ -21,19 +21,22 @@ test("terminal states never keep either activity pill on the rail; a new run res
   value.teamwork.counts.settled_failed = 1;
   assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
+  assert.equal(collaborationPill("teamwork", value, false, false), null);
   value.delegation.counts.running = 2;
   value.delegation.counts.reconciling = 1;
   value.delegation.counts.pending = 1;
   value.delegation.counts.preparing = 1;
+  value.delegation.counts.candidate = 1;
   value.teamwork.counts.needs_reconciliation = 1;
+  value.teamwork.counts.running = 3;
   value.teamwork.counts.queued = 1;
   value.teamwork.counts.awaiting_review = 2;
   value.teamwork.counts.settling = 1;
   value.teamwork.counts.idle = 3;
   assert.deepEqual(collaborationPill("delegation", value, false, true)?.parts.map(({ mark, count }) => [mark, count]),
-    [["running", 2], ["reconciling", 1], ["pending", 1], ["preparing", 1]]);
+    [["review", 1], ["reconciling", 1], ["running", 2], ["pending", 1], ["preparing", 1]]);
   assert.deepEqual(collaborationPill("teamwork", value, false, true)?.parts.map(({ mark, count }) => [mark, count]),
-    [["blocked", 1], ["review", 2], ["reconciling", 1], ["pending", 1], ["idle", 3]]);
+    [["blocked", 1], ["review", 2], ["running", 3], ["reconciling", 1], ["pending", 1], ["idle", 3]]);
 });
 
 test("truncated history stays off the rail, but an incomplete observation stays visible", () => {
@@ -44,10 +47,23 @@ test("truncated history stays off the rail, but an incomplete observation stays 
   assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
   assert.equal(collaborationPill("teamwork", undefined, true, true), null);
+  assert.equal(collaborationPill("teamwork", undefined, false, false), null);
   value.delegation.coverage = "partial";
   assert.deepEqual(collaborationPill("delegation", value, false, true), { parts: [], uncertain: true });
   value.teamwork.coverage = "partial";
   assert.deepEqual(collaborationPill("teamwork", value, false, true), { parts: [], uncertain: true });
+});
+
+test("offline and stale readings never advertise cached counts as live work", () => {
+  const value = unavailableCollaboration(start.thread);
+  value.delegation.coverage = value.teamwork.coverage = "complete";
+  value.delegation.counts.running = 2;
+  value.teamwork.counts.awaiting_review = 3;
+  for (const kind of ["delegation", "teamwork"] as const) {
+    assert.equal(collaborationPill(kind, value, false, true)?.parts.length, 1);
+    assert.deepEqual(collaborationPill(kind, value, true, true), { parts: [], uncertain: true });
+    assert.deepEqual(collaborationPill(kind, value, false, false), { parts: [], uncertain: true });
+  }
 });
 const delegation = {
   version: 2, owner: start.thread, serverId: start.serverId, controller: "parent-task", observedAt: 1, coverage: "complete", more: false,

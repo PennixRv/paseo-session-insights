@@ -1,14 +1,15 @@
 import type { Collaboration, DelegationActivityRow, TeamworkActivityRow } from "../shared/collaboration.ts";
 
 export type CollaborationKind = "delegation" | "teamwork";
-type Mark = "blocked" | "running" | "review" | "reconciling" | "pending" | "preparing" | "idle" | "done" | "failed";
-type StagePresentation = { label: string; mark: Mark; terminal?: true };
+export type CollaborationMark = "blocked" | "running" | "review" | "reconciling" | "pending" | "preparing" | "idle" | "done" | "failed";
+type StagePresentation = { label: string; mark: CollaborationMark; terminal?: true };
 
+// Like the native Subagents track, show what needs attention before working and waiting.
 export const delegationStages: Record<DelegationActivityRow["stage"], StagePresentation> = {
   blocked: { label: "需处理", mark: "blocked" },
-  running: { label: "执行中", mark: "running" },
   candidate: { label: "待验收", mark: "review" },
   reconciling: { label: "待核销", mark: "reconciling" },
+  running: { label: "执行中", mark: "running" },
   pending: { label: "等待接收", mark: "pending" },
   preparing: { label: "准备中", mark: "preparing" },
   integrated: { label: "已集成", mark: "done", terminal: true },
@@ -17,8 +18,8 @@ export const delegationStages: Record<DelegationActivityRow["stage"], StagePrese
 
 export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentation> = {
   needs_reconciliation: { label: "需恢复", mark: "blocked" },
-  running: { label: "执行中", mark: "running" },
   awaiting_review: { label: "报告待审", mark: "review" },
+  running: { label: "执行中", mark: "running" },
   settling: { label: "结算中", mark: "reconciling" },
   queued: { label: "排队", mark: "pending" },
   idle: { label: "空闲", mark: "idle" },
@@ -37,11 +38,12 @@ function activeSegments<S extends string>(stages: Record<S, StagePresentation>, 
 
 export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean) {
   const view = value?.[kind];
-  if (online && !view) return null;
+  if (!view) return null;
   const parts = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
   // Both producers include the active inventory before limiting the history shown in the panel.
-  const uncertain = !online || stale || view?.coverage !== "complete";
-  return parts.length || uncertain ? { parts, uncertain } : null;
+  const uncertain = view.coverage !== "complete";
+  if (!parts.length && !uncertain) return null;
+  return !online || stale ? { parts: [], uncertain: true } : { parts, uncertain };
 }

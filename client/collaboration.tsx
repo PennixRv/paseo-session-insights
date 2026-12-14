@@ -2,19 +2,16 @@ import {
   useHosts, type PluginClientContext, type PluginHostProps, type PluginHostNavigationActions,
 } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AccessibilityInfo, Animated, AppState, Easing, findNodeHandle, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AccessibilityInfo, Animated, AppState, Easing, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
-import { collaborationPill, delegationStages, teamworkStages, type CollaborationKind as Kind } from "./collaboration-presentation.ts";
+import { collaborationPill, delegationStages, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
 
 const names = { delegation: "并行委派", teamwork: "Teamwork" };
-const icons = {
-  delegation: { svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="4" height="4" rx="1"/><path d="M10 6v4m-5 4v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"/><rect x="3" y="14" width="4" height="4" rx="1"/><rect x="13" y="14" width="4" height="4" rx="1"/></svg>' },
-  teamwork: { svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="5" r="2"/><circle cx="4.5" cy="9" r="1.6"/><circle cx="15.5" cy="9" r="1.6"/><path d="M6.5 16v-1a3.5 3.5 0 0 1 7 0v1M2 15a3 3 0 0 1 2.5-2M18 15a3 3 0 0 0-2.5-2"/></svg>' },
-};
+const icons = { delegation: "Workflow", teamwork: "UsersRound" } as const;
 const dKey = (row: DelegationActivityRow) => JSON.stringify([row.childId, row.binding, row.attempt]);
 const tKey = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch, row.assignment, row.member]);
 const dDone = (row: DelegationActivityRow) => delegationStages[row.stage].terminal;
@@ -22,20 +19,18 @@ const tDone = (row: TeamworkActivityRow) => teamworkStages[row.state].terminal;
 const quiet = () => () => {};
 const unset = () => undefined;
 
-const markPaths = {
-  blocked: '<circle cx="8" cy="8" r="5"/><path d="M8 5.5v2.8m0 2v.1"/>',
-  running: '<path d="M8 2.3a5.7 5.7 0 0 1 5.7 5.7M8 13.7A5.7 5.7 0 0 1 2.3 8" /><circle cx="8" cy="8" r="2.4" fill="currentColor" stroke="none"/>',
-  review: '<path fill="currentColor" stroke="none" d="M8 3.25 12.75 8 8 12.75 3.25 8Z"/>',
-  reconciling: '<path d="M4 5h8M4 11h8M5 5q0 3 3 3t3 3M11 5q0 3-3 3t-3 3"/>',
-  pending: '<circle cx="8" cy="8" r="4.75" stroke-dasharray="1.8 2.5"/>',
-  preparing: '<circle cx="8" cy="8" r="4.5"/><path d="M8 6v4M6 8h4"/>',
-  idle: '<circle cx="8" cy="8" r="3.1"/>',
-  done: '<path d="m3.5 8 3 3 6-6"/>',
-  failed: '<path d="m5 5 6 6m-6 0 6-6"/>',
+type Colors = PluginHostProps["theme"]["colors"];
+const marks: Record<CollaborationMark, { name: string; color: keyof Colors }> = {
+  blocked: { name: "CircleAlert", color: "statusWarning" },
+  running: { name: "LoaderCircle", color: "accent" },
+  review: { name: "ClipboardCheck", color: "accent" },
+  reconciling: { name: "Hourglass", color: "foregroundMuted" },
+  pending: { name: "CircleDashed", color: "foregroundMuted" },
+  preparing: { name: "CirclePlus", color: "foregroundMuted" },
+  idle: { name: "CirclePause", color: "foregroundMuted" },
+  done: { name: "CircleCheck", color: "statusSuccess" },
+  failed: { name: "CircleX", color: "statusDanger" },
 };
-const marks = Object.fromEntries(Object.entries(markPaths).map(([mark, path]) => [mark, {
-  svg: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`,
-}])) as Record<keyof typeof markPaths, { svg: string }>;
 
 function RunningMark({ color }: { color: string }) {
   const [angle] = useState(() => new Animated.Value(0));
@@ -55,17 +50,31 @@ function RunningMark({ color }: { color: string }) {
     return () => { mounted = false; subscription.remove(); motion.stop(); };
   }, [angle]);
   return <Animated.View style={{ transform: [{ rotate: angle.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }}>
-    <Icon icon={marks.running} size={14} color={color} />
+    <Icon name={marks.running.name} size={14} color={color} />
   </Animated.View>;
 }
 
-function StatusMark({ mark, colors }: { mark: keyof typeof marks; colors: PluginHostProps["theme"]["colors"] }) {
-  const color = mark === "blocked" ? colors.statusWarning : mark === "failed" ? colors.statusDanger
-    : mark === "done" || mark === "review" ? colors.statusSuccess
-      : mark === "running" || mark === "reconciling" ? colors.accent : colors.foregroundMuted;
-  return <View accessible={false} aria-hidden style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
-    {mark === "running" ? <RunningMark color={color} /> : <Icon icon={marks[mark]} size={14} color={color} />}
+function StatusMark({ mark, colors }: { mark: CollaborationMark; colors: Colors }) {
+  const icon = marks[mark];
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+    style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
+    {mark === "running" ? <RunningMark color={colors[icon.color]} /> : <Icon name={icon.name} size={14} color={colors[icon.color]} />}
   </View>;
+}
+
+function TrackButton({ label, highlight, testID, busy, onPress, rowRef, style, children }: {
+  label: string; highlight: string; testID?: string; busy?: boolean; onPress: () => void;
+  rowRef?: (row: View | null) => void; style?: StyleProp<ViewStyle>; children: ReactNode;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  return <Pressable ref={rowRef} testID={testID} accessibilityRole="button" accessibilityLabel={label}
+    accessibilityState={busy ? { busy: true } : undefined} onPress={onPress}
+    onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    style={({ pressed }) => [style, (hovered || focused || pressed) && { backgroundColor: highlight }]}>
+    {children}
+  </Pressable>;
 }
 
 function focusRow(row: View | null) {
@@ -143,6 +152,9 @@ export function installCollaboration(
     const [selection, setSelection] = useState<{ key: string; controller: string | null } &
       ({ type: "chat"; address: NonNullable<DelegationActivityRow["conversation"]> } | { type: "evidence" })>();
     const [message, setMessage] = useState("");
+    const [opening, setOpening] = useState<string>();
+    const list = useRef<ScrollViewHandle>(null);
+    const listOffset = useRef(0);
     const rowRefs = useRef(new Map<string, View>());
     const liveness = useRef(true);
     const pressing = useRef(false);
@@ -162,21 +174,29 @@ export function installCollaboration(
       setSelection(undefined);
       setHistory(Boolean(props.historyPage));
       setMessage("");
+      setOpening(undefined);
+      listOffset.current = 0;
     }, [observer, props.historyPage]);
 
     function back() {
+      if (selected && dDone(selected)) setHistory(true);
       setSelection(undefined);
       const key = selection?.key;
-      if (key) requestAnimationFrame(() => focusRow(rowRefs.current.get(key) ?? null));
+      const offset = listOffset.current;
+      requestAnimationFrame(() => {
+        list.current?.scrollTo({ y: offset, animated: false });
+        if (key) focusRow(rowRefs.current.get(key) ?? null);
+      });
     }
 
     async function open(row: DelegationActivityRow, evidence = false) {
+      if (pressing.current) return;
       if (evidence || !row.conversation || !observer || !online || current?.stale) {
         setSelection({ key: dKey(row), type: "evidence", controller: delegation?.controller ?? null });
         return;
       }
-      if (pressing.current) return;
       pressing.current = true;
+      setOpening(dKey(row));
       try {
         const checked = await observer.refresh();
         if (!liveness.current || getEntry(props.agentId) !== entry) return;
@@ -192,16 +212,22 @@ export function installCollaboration(
         setMessage("");
         setSelection({ key: dKey(latest), type: "chat", controller: verified?.controller ?? null,
           address: latest.conversation });
-      } finally { pressing.current = false; }
+      } finally {
+        pressing.current = false;
+        if (liveness.current) setOpening(undefined);
+      }
     }
 
     const messageStyle = { color: colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 14 };
-    const titleStyle = { color: colors.foreground, fontSize: theme.fontSize?.base ?? 15, fontWeight: "600" as const };
+    const titleStyle = { color: colors.foreground, fontSize: theme.fontSize?.base ?? 15 };
+    const itemHeight = layout.compact ? 44 : 32;
+    const rowStyle = { minHeight: itemHeight, paddingHorizontal: 8, paddingVertical: layout.compact ? 8 : 4,
+      flexDirection: "row" as const, alignItems: "center" as const, gap: 8, borderRadius: 6 };
     const action = (label: string, onPress: () => void, icon?: string) =>
-      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-        style={{ minWidth: 44, minHeight: 44, paddingHorizontal: 8, justifyContent: "center", alignItems: "center" }}>
-        {icon ? <Icon name={icon} size={17} color={colors.foreground} /> : <Text style={{ color: colors.accent }}>{label}</Text>}
-      </Pressable>;
+      <TrackButton label={label} onPress={onPress} highlight={colors.surface2}
+        style={{ minWidth: itemHeight, minHeight: itemHeight, paddingHorizontal: 8, justifyContent: "center", alignItems: "center", borderRadius: 6 }}>
+        {icon ? <Icon name={icon} size={16} color={colors.foregroundMuted} /> : <Text style={messageStyle}>{label}</Text>}
+      </TrackButton>;
 
     function existingTab(id: string, workspaceId: string) {
       if (workspaceId !== props.workspaceId || typeof client.workspaceLayout !== "function") return undefined;
@@ -222,10 +248,10 @@ export function installCollaboration(
           : view.coverage === "partial" ? "只读到部分状态。" : "";
 
     return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 8, borderBottomWidth: 1, borderColor: colors.border }}>
-        {selection && action("返回列表", back, "ArrowLeft")}
-        <Text accessibilityRole="header" numberOfLines={1} style={{ ...titleStyle, flex: 1, paddingLeft: 8 }}>
-          {selection && selected ? selected.title : names[kind]}
+      {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
+        {action("返回列表", back, "ArrowLeft")}
+        <Text accessibilityRole="header" numberOfLines={1} style={{ ...titleStyle, flex: 1 }}>
+          {selected?.title ?? "委派会话"}
         </Text>
         {selection?.type === "chat" && existing && action("定位已打开的会话", () => {
           if (!conversation) return;
@@ -234,45 +260,50 @@ export function installCollaboration(
           currentTab.hostLayout.focus(currentTab.tabId);
           close?.();
         }, "PanelsTopLeft")}
-        {close && action("关闭查看", close, "X")}
-      </View>
-      <ScrollView style={selection ? { display: "none" } : { flexShrink: 1 }}
-        contentContainerStyle={{ padding: 12, gap: 4 }}>
-        {!!(message || warning) && <View style={{ flexDirection: "row", alignItems: "center" }}>
+      </View>}
+      <ScrollView ref={list} style={selection ? { display: "none" } : { flexShrink: 1 }}
+        onScroll={event => { if (!selection) listOffset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={32}
+        contentContainerStyle={{ padding: 4 }}>
+        {!!(message || warning) && <View style={rowStyle}>
           <Text accessibilityLiveRegion="polite" style={{ ...messageStyle, flex: 1 }}>{message || warning}</Text>
           {online && observer && action("刷新", () => { setMessage(""); void observer.refresh(); })}
         </View>}
-        {!warning && entries === 0 && <Text style={messageStyle}>没有当前记录</Text>}
+        {!warning && entries === 0 && <Text style={[messageStyle, { padding: 8 }]}>没有当前记录</Text>}
         {kind === "delegation" ? [...dRows.filter(row => !dDone(row)), ...(history ? dRows.filter(dDone) : [])].map(row => {
           const key = dKey(row);
-          return <View key={key} style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-            <Pressable ref={element => { if (element) rowRefs.current.set(key, element); else rowRefs.current.delete(key); }}
-              accessibilityRole="button" accessibilityLabel={`${row.title}，${delegationStages[row.stage].label}`}
-              onPress={() => { void open(row); }} testID="delegation-activity-row"
-              style={({ pressed }) => ({ minHeight: 48, flex: 1, padding: 8, flexDirection: "row", alignItems: "center", gap: 9,
-                borderRadius: 8, backgroundColor: pressed ? colors.surface1 : undefined })}>
-              <StatusMark mark={delegationStages[row.stage].mark} colors={colors} />
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text numberOfLines={2} style={titleStyle}>{row.title}</Text>
-                <Text style={messageStyle}>{delegationStages[row.stage].label}{row.archived ? " · 会话已归档" : ""}</Text>
+          const status = delegationStages[row.stage];
+          const canOpenChat = Boolean(row.conversation && online && !current?.stale);
+          const details = `${status.label}${row.archived ? " · 会话已归档" : ""}`;
+          return <View key={key} style={{ flexDirection: "row", alignItems: "center" }}>
+            <TrackButton rowRef={element => { if (element) rowRefs.current.set(key, element); else rowRefs.current.delete(key); }}
+              label={`${row.title}，${details}，${canOpenChat ? "打开会话" : "查看工作包证据"}`}
+              onPress={() => { void open(row); }} testID="delegation-activity-row" busy={opening === key}
+              highlight={colors.surface2} style={[rowStyle, { flex: 1 }]}>
+              <StatusMark mark={opening === key ? "running" : status.mark} colors={colors} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={titleStyle}>{row.title}</Text>
+                <Text numberOfLines={1} style={messageStyle}>{details}</Text>
               </View>
-              {row.conversation && <Icon name="ChevronRight" size={15} color={colors.foregroundMuted} />}
-            </Pressable>
-            {row.conversation && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
+            </TrackButton>
+            {canOpenChat && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
           </View>;
         }) : [...tRows.filter(row => !tDone(row)), ...(history ? tRows.filter(tDone) : [])].map(row =>
-          <View key={tKey(row)} testID="teamwork-activity-row"
-            style={{ minHeight: 48, padding: 8, flexDirection: "row", alignItems: "center", gap: 9 }}>
+          <View key={tKey(row)} testID="teamwork-activity-row" style={rowStyle}>
             <StatusMark mark={teamworkStages[row.state].mark} colors={colors} />
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text numberOfLines={2} style={titleStyle}>{row.assignment ?? row.member ?? row.batch ?? row.channel}</Text>
-              <Text style={messageStyle}>
-                {[row.channel, row.assignment || row.member ? row.batch : null,
-                  row.assignment ? row.member : null, teamworkStages[row.state].label].filter(Boolean).join(" · ")}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={titleStyle}>{row.assignment ?? row.member ?? row.batch ?? row.channel}</Text>
+              <Text numberOfLines={1} style={messageStyle}>
+                {[teamworkStages[row.state].label, row.assignment ? row.member : null,
+                  row.assignment || row.member ? row.batch : null,
+                  row.assignment || row.member || row.batch ? row.channel : null].filter(Boolean).join(" · ")}
               </Text>
             </View>
           </View>)}
-        {closed > 0 && action(history ? `收起已结束（${closed}）` : `展开已结束（${closed}）`, () => setHistory(!history))}
+        {closed > 0 && <TrackButton label={`${history ? "收起" : "展开"}已结束（${closed}）`}
+          highlight={colors.surface2} onPress={() => setHistory(!history)} style={rowStyle}>
+          <Icon name={history ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
+          <Text style={messageStyle}>已结束（{closed}）</Text>
+        </TrackButton>}
         {kind === "delegation" && delegation?.more && <Text style={messageStyle}>仅显示已核对的前 {entries} 项。</Text>}
         {kind === "teamwork" && team?.more && <Text style={messageStyle}>仅显示前 {entries} 项，胶囊计数含已核对的其他记录。</Text>}
       </ScrollView>
@@ -323,27 +354,29 @@ export function installCollaboration(
         const { parts, uncertain } = presentation;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
           uncertain ? "状态未完整核对" : ""].filter(Boolean).join("，");
-        return <Pressable testID={`${kind}-pill`} accessibilityRole="button" accessibilityLabel={label}
+        // The public ComposerPill has one clipped icon slot; each state here needs its own icon and count.
+        return <TrackButton testID={`${kind}-pill`} label={label} highlight={colors.surface2}
           onPress={() => props.openPopover(frame => <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
             kind={kind} openLegacy={(row, controller) => {
               frame.close();
               frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
                 row: dKey(row), controller } });
             }} />)}
-          style={({ pressed }) => ({ minHeight: 28, flexDirection: "row", alignItems: "center",
-            paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: colors.border,
-            backgroundColor: pressed ? colors.surface2 : colors.surface1 })}>
-          <View accessible={false} aria-hidden style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-            <Icon icon={icons[kind]} size={15} color={colors.foregroundMuted} />
-            {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+          style={{ minHeight: 32, flexDirection: "row", alignItems: "center",
+            paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, borderWidth: 1, borderColor: colors.border,
+            backgroundColor: colors.surface1 }}>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+            style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Icon name={icons[kind]} size={14} color={colors.foregroundMuted} />
+            {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <StatusMark mark={part.mark} colors={colors} />
-              <Text style={{ color: colors.foreground, fontSize: props.theme.fontSize?.sm ?? 13, fontVariant: ["tabular-nums"] }}>
+              <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: props.theme.fontSize?.sm ?? 13, fontVariant: ["tabular-nums"] }}>
                 {part.count > 999 ? "999+" : part.count}
               </Text>
             </View>)}
-            {uncertain && <Icon name="CircleHelp" size={11} color={colors.foregroundMuted} />}
+            {uncertain && <Icon name="CircleHelp" size={14} color={colors.foregroundMuted} />}
           </View>
-        </Pressable>;
+        </TrackButton>;
       },
     })) : undefined;
 
