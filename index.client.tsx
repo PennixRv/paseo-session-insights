@@ -32,7 +32,7 @@ export default function contribute(client: PluginClientContext) {
   };
   const notify = () => { for (const listener of listeners) listener(); };
   const pill = installInsightsPill(client, accountView, getEntry, subscribe);
-  const collaboration = installCollaboration(client, getEntry, subscribe);
+  const collaboration = installCollaboration(client, id => entries.get(id), subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
     const showAccount = useSyncExternalStore(accountView.subscribe, () => accountView.showAccount);
@@ -110,7 +110,7 @@ export default function contribute(client: PluginClientContext) {
     Component: Footer,
   });
   const remove = (id: string, forget = true) => {
-    collaboration.remove(id);
+    collaboration.remove(id, forget);
     pill?.remove?.(id);
     entries.get(id)?.session.dispose(forget);
     entries.delete(id);
@@ -203,9 +203,9 @@ export default function contribute(client: PluginClientContext) {
     clearTimeout(retry);
     stopDirectory?.();
     accountView.dispose();
-    collaboration.dispose();
     unregisterFooter?.();
     for (const id of entries.keys()) remove(id, false);
+    collaboration.dispose();
     pill?.dispose();
     notify();
     listeners.clear();

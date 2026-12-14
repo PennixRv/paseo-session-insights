@@ -46,8 +46,9 @@ test("truncated history stays off the rail, but an incomplete observation stays 
   value.teamwork.counts.settled = 128;
   assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
-  assert.equal(collaborationPill("teamwork", undefined, true, true), null);
-  assert.equal(collaborationPill("teamwork", undefined, false, false), null);
+  assert.equal(collaborationPill("teamwork", undefined, false, true), null);
+  assert.deepEqual(collaborationPill("teamwork", undefined, true, true), { parts: [], uncertain: true });
+  assert.deepEqual(collaborationPill("teamwork", undefined, false, false), { parts: [], uncertain: true });
   value.delegation.coverage = "partial";
   assert.deepEqual(collaborationPill("delegation", value, false, true), { parts: [], uncertain: true });
   value.teamwork.coverage = "partial";
@@ -66,12 +67,42 @@ test("offline and stale readings never advertise cached counts as live work", ()
   }
 });
 
-test("Teamwork rows name their lifecycle and do not repeat a batch or channel as metadata", () => {
+test("Teamwork rows display only the name and lifecycle", () => {
   const row = { scope: "project", project: "project", channel: "review", generation: "1", revision: 1,
     batch: "review", assignment: "组件审查", member: "reviewer", state: "awaiting_review" } as const;
-  assert.deepEqual(teamworkRowText(row), { title: "组件审查", subtitle: "报告待审 · reviewer · review" });
+  assert.deepEqual(teamworkRowText(row), { title: "组件审查", status: "报告待审" });
   assert.deepEqual(teamworkRowText({ ...row, assignment: null, member: null, state: "settling" }),
-    { title: "review", subtitle: "结算中" });
+    { title: "review", status: "结算中" });
+});
+
+test("remount preserves only exact-binding activity counts until fresh settlement", async () => {
+  const active = unavailableCollaboration(start.thread);
+  active.teamwork.coverage = active.delegation.coverage = "complete";
+  active.teamwork.counts.running = 2;
+  active.delegation.counts.running = 1;
+  const first = observeCollaboration(start.thread, async () => active, 5000, "same-target");
+  const detach = first.attach();
+  await first.refresh();
+  detach();
+  first.dispose(false);
+  const complete = unavailableCollaboration(start.thread);
+  complete.teamwork.coverage = complete.delegation.coverage = "complete";
+  const reopened = observeCollaboration(start.thread, async () => complete, 5000, "same-target");
+  const other = observeCollaboration(start.thread, async () => complete, 5000, "different-target");
+  assert.equal(other.get().value, undefined);
+  const cached = reopened.get();
+  assert.equal(cached.refreshing, true);
+  for (const kind of ["teamwork", "delegation"] as const) {
+    assert.equal(cached.value?.[kind].rows.length, 0);
+    assert.equal(collaborationPill(kind, cached.value, cached.stale, true, cached.refreshing)?.parts[0].mark, "running");
+  }
+  const close = reopened.attach();
+  const fresh = await reopened.refresh();
+  assert.equal(collaborationPill("teamwork", fresh.value, fresh.stale, true), null);
+  assert.equal(collaborationPill("delegation", fresh.value, fresh.stale, true), null);
+  close();
+  reopened.dispose();
+  other.dispose();
 });
 const delegation = {
   version: 2, owner: start.thread, serverId: start.serverId, controller: "parent-task", observedAt: 1, coverage: "complete", more: false,

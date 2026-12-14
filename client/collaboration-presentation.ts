@@ -28,12 +28,9 @@ export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentat
 };
 
 export function teamworkRowText(row: TeamworkActivityRow) {
-  const title = row.assignment ?? row.member ?? row.batch ?? row.channel;
-  const details = new Set([row.assignment ? row.member : null, row.batch, row.channel]);
-  details.delete(title);
   return {
-    title,
-    subtitle: [teamworkStages[row.state].label, ...details].filter(Boolean).join(" · "),
+    title: row.assignment ?? row.member ?? row.batch ?? row.channel,
+    status: teamworkStages[row.state].label,
   };
 }
 
@@ -46,14 +43,15 @@ function activeSegments<S extends string>(stages: Record<S, StagePresentation>, 
   });
 }
 
-export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean) {
+export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean, refreshing = false) {
   const view = value?.[kind];
-  if (!view) return null;
+  if (!view) return !online || stale ? { parts: [], uncertain: true } : null;
   const parts = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
   // Both producers include the active inventory before limiting the history shown in the panel.
   const uncertain = view.coverage !== "complete";
   if (!parts.length && !uncertain) return null;
-  return !online || stale ? { parts: [], uncertain: true } : { parts, uncertain };
+  if (!online || (stale && !refreshing)) return { parts: [], uncertain: true };
+  return { parts, uncertain: uncertain || refreshing };
 }

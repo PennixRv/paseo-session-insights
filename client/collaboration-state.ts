@@ -1,8 +1,13 @@
 import { unavailableCollaboration, type Collaboration } from "../shared/collaboration.ts";
 
-export function observeCollaboration(thread: string, load: () => Promise<Collaboration>, interval = 5000) {
-  type Reading = { value?: Collaboration; stale: boolean };
-  let reading: Reading = { stale: false };
+const cacheKey = Symbol.for("paseo-session-insights/collaboration-activity/v1");
+const app = globalThis as typeof globalThis & { [cacheKey]?: Map<string, Collaboration> };
+const recentActivity = app[cacheKey] ??= new Map<string, Collaboration>();
+
+export function observeCollaboration(thread: string, load: () => Promise<Collaboration>, interval = 5000, binding?: string) {
+  type Reading = { value?: Collaboration; stale: boolean; refreshing?: true };
+  const remembered = binding === undefined ? undefined : recentActivity.get(binding);
+  let reading: Reading = remembered ? { value: remembered, stale: true, refreshing: true } : { stale: false };
   let pending: Promise<Reading> | undefined;
   let resumePending = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -26,11 +31,20 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
     const expected = generation;
     const request = Promise.resolve().then(load).then(value => {
       if (disposed || generation !== expected) return { stale: true };
-      if (value.thread === null) {
-        // The server cannot attest ownership; do not keep an old conversation actionable.
+      if (value.thread !== thread) {
+        if (binding !== undefined) recentActivity.delete(binding);
         set({ value: unavailableCollaboration(thread), stale: true });
-      } else if (value.thread !== thread) set({ stale: true });
-      else set({ value, stale: false });
+      } else {
+        if (binding !== undefined) {
+          recentActivity.delete(binding);
+          // Only counts survive a remount; never restore a conversation address or history row.
+          recentActivity.set(binding, {
+            ...value, delegation: { ...value.delegation, rows: [] }, teamwork: { ...value.teamwork, rows: [] },
+          });
+          if (recentActivity.size > 128) recentActivity.delete(recentActivity.keys().next().value!);
+        }
+        set({ value, stale: false });
+      }
       return reading;
     }).catch(() => {
       if (!disposed && generation === expected) set({ value: reading.value ?? unavailableCollaboration(thread), stale: true });
@@ -56,7 +70,7 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
     generation++;
     resumePending = false;
     clearTimeout(timer);
-    set({ stale: true });
+    set({ value: reading.value, stale: true, ...(reading.value ? { refreshing: true } : {}) });
   }
   return {
     get: () => reading,
@@ -77,10 +91,11 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
       if (value) resume();
       else hide();
     },
-    dispose() {
+    dispose(forget = true) {
       disposed = true;
       clearTimeout(timer);
       listeners.clear();
+      if (forget && binding !== undefined) recentActivity.delete(binding);
     },
   };
 }

@@ -1,5 +1,5 @@
 import {
-  useHosts, type PluginClientContext, type PluginHostProps, type PluginHostNavigationActions,
+  useHosts, useWorkspaceLayout, type PluginClientContext, type PluginHostProps, type PluginHostNavigationActions,
 } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -95,7 +95,7 @@ export function installCollaboration(
 ) {
   const sessions = new Map<string, { entry: SessionBinding; read: Observer }>();
 
-  function useReading(props: Props) {
+  function useReading(props: Props, visible = true) {
     const entry = useSyncExternalStore(subscribe, () => getEntry(props.agentId));
     const observer = entry?.runtimeId && entry.serverId === props.host.id && entry.workspaceId === props.workspaceId
       ? sessions.get(props.agentId)?.entry === entry ? sessions.get(props.agentId)?.read : undefined
@@ -103,7 +103,7 @@ export function installCollaboration(
     const status = useHosts().find(host => host.serverId === props.host.id)?.status;
     const online = status === "online" || status === undefined;
     const current = useSyncExternalStore(observer?.subscribe ?? quiet, observer?.get ?? unset);
-    useEffect(() => online && observer ? observer.attach() : undefined, [observer, online]);
+    useEffect(() => visible && online && observer ? observer.attach() : undefined, [observer, online, visible]);
     return { observer, current, entry, online };
   }
 
@@ -238,14 +238,18 @@ export function installCollaboration(
       if (matches.length === 1) return { tabId: matches[0].id, hostLayout };
     }
     const existing = conversation ? existingTab(conversation.agentId, conversation.workspaceId) : undefined;
-    const dRows = delegation?.rows ?? [];
-    const tRows = team?.rows ?? [];
+    const dRows = online && !current?.stale ? delegation?.rows ?? [] : [];
+    const tRows = online && !current?.stale ? team?.rows ?? [] : [];
     const entries = kind === "delegation" ? dRows.length : tRows.length;
     const closed = kind === "delegation" ? dRows.filter(dDone).length : tRows.filter(tDone).length;
-    const warning = !entry?.runtimeId || !online || current?.stale ? "当前会话状态无法核对。"
+    const warning = online && current?.refreshing ? "正在更新状态…"
+      : !entry?.runtimeId || !online || current?.stale ? "当前会话状态无法核对。"
       : !view ? "正在读取…"
         : view.coverage === "unavailable" ? "暂无法读取状态。"
           : view.coverage === "partial" ? "只读到部分状态。" : "";
+    const dVisible = props.historyPage ? dRows.filter(row => history ? dDone(row) : !dDone(row)) : dRows.filter(row => !dDone(row) || selection?.key === dKey(row));
+    const tVisible = tRows.filter(row => Boolean(props.historyPage && history) === tDone(row));
+    const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
 
     return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
@@ -268,8 +272,10 @@ export function installCollaboration(
           <Text accessibilityLiveRegion="polite" style={{ ...messageStyle, flex: 1 }}>{message || warning}</Text>
           {online && observer && action("刷新", () => { setMessage(""); void observer.refresh(); })}
         </View>}
-        {!warning && entries === 0 && <Text style={[messageStyle, { padding: 8 }]}>没有当前记录</Text>}
-        {kind === "delegation" ? [...dRows.filter(row => !dDone(row)), ...(history ? dRows.filter(dDone) : [])].map(row => {
+        {!warning && visibleCount === 0 && <Text style={[messageStyle, { padding: 8 }]}>
+          {props.historyPage && history ? "没有已结束的记录" : "没有未结活动"}
+        </Text>}
+        {kind === "delegation" ? dVisible.map(row => {
           const key = dKey(row);
           const status = delegationStages[row.stage];
           const canOpenChat = Boolean(row.conversation && online && !current?.stale);
@@ -280,28 +286,26 @@ export function installCollaboration(
               onPress={() => { void open(row); }} testID="delegation-activity-row" busy={opening === key}
               highlight={colors.surface2} style={[rowStyle, { flex: 1 }]}>
               <StatusMark mark={opening === key ? "running" : status.mark} colors={colors} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={titleStyle}>{row.title}</Text>
-                <Text numberOfLines={1} style={messageStyle}>{details}</Text>
-              </View>
+              <Text numberOfLines={1} style={[titleStyle, { flex: 1 }]}>
+                {row.title}<Text style={messageStyle}> · {details}</Text>
+              </Text>
             </TrackButton>
             {canOpenChat && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
           </View>;
-        }) : [...tRows.filter(row => !tDone(row)), ...(history ? tRows.filter(tDone) : [])].map(row => {
-          const { title, subtitle } = teamworkRowText(row);
+        }) : tVisible.map(row => {
+          const { title, status } = teamworkRowText(row);
           return <View key={tKey(row)} testID="teamwork-activity-row" style={rowStyle} accessible
-            accessibilityLabel={`${title}，${subtitle}`}>
+            accessibilityLabel={`${title}，${status}`}>
             <StatusMark mark={teamworkStages[row.state].mark} colors={colors} />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={titleStyle}>{title}</Text>
-              <Text numberOfLines={1} style={messageStyle}>{subtitle}</Text>
-            </View>
+            <Text numberOfLines={1} style={[titleStyle, { flex: 1 }]}>
+              {title}<Text style={messageStyle}> · {status}</Text>
+            </Text>
           </View>;
         })}
-        {closed > 0 && <TrackButton label={`${history ? "收起" : "展开"}已结束（${closed}）`}
+        {props.historyPage && closed > 0 && <TrackButton label={history ? "查看未结活动" : `查看已结束（${closed}）`}
           highlight={colors.surface2} onPress={() => setHistory(!history)} style={rowStyle}>
-          <Icon name={history ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />
-          <Text style={messageStyle}>已结束（{closed}）</Text>
+          <Icon name={history ? "List" : "History"} size={14} color={colors.foregroundMuted} />
+          <Text style={messageStyle}>{history ? "查看未结活动" : `查看已结束（${closed}）`}</Text>
         </TrackButton>}
         {kind === "delegation" && delegation?.more && <Text style={messageStyle}>仅显示已核对的前 {entries} 项。</Text>}
         {kind === "teamwork" && team?.more && <Text style={messageStyle}>仅显示前 {entries} 项，胶囊计数含已核对的其他记录。</Text>}
@@ -346,13 +350,18 @@ export function installCollaboration(
       id: kind === "delegation" ? "delegation-activity" : "teamwork-activity",
       title: names[kind],
       Component: props => {
-        const { current, online, entry } = useReading(props);
+        const visible = useWorkspaceLayout(props.workspaceId, state => {
+          const tabs = state.tabs.filter(tab => tab.panelId === "paseo/agent" && tab.params.agentId === props.agentId);
+          return !tabs.length || tabs.some(tab => props.layout.compact ? state.focusedTabId === tab.id :
+            state.panes.some(pane => pane.kind === "main" && pane.activeTabId === tab.id));
+        });
+        const { current, online, entry } = useReading(props, visible);
         const { colors } = props.theme;
-        const presentation = collaborationPill(kind, current?.value, current?.stale ?? false, online);
-        if (!entry?.runtimeId || !presentation) return null;
+        const presentation = collaborationPill(kind, current?.value, current?.stale ?? false, online, current?.refreshing);
+        if (!visible || !entry?.runtimeId || !presentation) return null;
         const { parts, uncertain } = presentation;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
-          uncertain ? "状态未完整核对" : ""].filter(Boolean).join("，");
+          uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
         // The public ComposerPill has one clipped icon slot; each state here needs its own icon and count.
         return <TrackButton testID={`${kind}-pill`} label={label} highlight={colors.surface2}
           onPress={() => props.openPopover(frame => <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
@@ -373,14 +382,16 @@ export function installCollaboration(
                 {part.count > 999 ? "999+" : part.count}
               </Text>
             </View>)}
-            {uncertain && <Icon name="CircleHelp" size={14} color={colors.foregroundMuted} />}
+            {uncertain && (current?.refreshing && online
+              ? <RunningMark color={colors.foregroundMuted} />
+              : <Icon name="CircleHelp" size={14} color={colors.foregroundMuted} />)}
           </View>
         </TrackButton>;
       },
     })) : undefined;
 
-  function remove(agentId: string) {
-    sessions.get(agentId)?.read.dispose();
+  function remove(agentId: string, forget = true) {
+    sessions.get(agentId)?.read.dispose(forget);
     sessions.delete(agentId);
   }
 
@@ -393,7 +404,8 @@ export function installCollaboration(
       remove(entry.agentId);
       if (!entry.runtimeId) return;
       const target = { agentId: entry.agentId, workspaceId: entry.workspaceId };
-      const read = observeCollaboration(entry.runtimeId, () => client.rpc(collaborationRpc, target));
+      const binding = JSON.stringify([entry.serverId, entry.workspaceId, entry.agentId, entry.runtimeId]);
+      const read = observeCollaboration(entry.runtimeId, () => client.rpc(collaborationRpc, target), undefined, binding);
       read.setForeground(foreground(AppState.currentState));
       sessions.set(entry.agentId, { entry, read });
     },
