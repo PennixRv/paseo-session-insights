@@ -7,6 +7,7 @@ export const metricInset = 8;
 export const metricColumns = 24;
 export const metricRows = 4;
 export const metricSection = 8;
+export const metricBottom = 10;
 export const metricText = { fontSize: 14, lineHeight: 19, fontWeight: "400" } as const;
 
 export function MetricRow({ children, gap = metricColumns }: { children: ReactNode; gap?: number }) {

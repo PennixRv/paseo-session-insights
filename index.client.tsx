@@ -11,7 +11,7 @@ import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
 import { sessionInsightsRpc } from "./shared/metrics.ts";
 import { accountRpc } from "./shared/account.ts";
-import { MetricDivider, metricInset, metricSection } from "./client/metric-grid.tsx";
+import { MetricDivider, metricBottom, metricInset, metricSection } from "./client/metric-grid.tsx";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
@@ -86,7 +86,7 @@ export default function contribute(client: PluginClientContext) {
       );
       return <View>
         {topDivider}
-        <View style={{ paddingHorizontal: metricInset, paddingVertical: metricSection }}>
+        <View style={{ paddingHorizontal: metricInset, paddingTop: metricSection, paddingBottom: metricBottom }}>
           <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
             {panel(accountVisible, false, accountPanel)}
             {panel(sessionVisible, true, sessionPanel)}
@@ -96,7 +96,7 @@ export default function contribute(client: PluginClientContext) {
     }
     return <View>
       {topDivider}
-      <View style={{ paddingHorizontal: metricInset, paddingTop: metricSection, paddingBottom: 6, gap: metricSection }}>
+      <View style={{ paddingHorizontal: metricInset, paddingTop: metricSection, paddingBottom: metricBottom, gap: metricSection }}>
         {accountPanel}
         {accountVisible && hasSession && <MetricDivider theme={props.theme} />}
         {sessionPanel}

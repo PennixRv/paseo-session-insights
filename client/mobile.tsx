@@ -10,7 +10,7 @@ import { sameTarget, type SessionBinding } from "./focus.ts";
 import { pillLabel, quotaIcon } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
-import { MetricDivider, metricInset, metricSection } from "./metric-grid.tsx";
+import { MetricDivider, metricBottom, metricInset, metricSection } from "./metric-grid.tsx";
 
 type Entry = SessionBinding & { session: InsightSession };
 
@@ -42,7 +42,7 @@ export function installInsightsPill(
       <Text style={{ color: props.theme.colors.foregroundMuted }}>当前会话指标不可用</Text>
     </View>;
     return <ScrollView contentContainerStyle={{ paddingHorizontal: 12 + metricInset, paddingTop: metricSection,
-      paddingBottom: 6, gap: metricSection }}>
+      paddingBottom: metricBottom, gap: metricSection }}>
       {account?.state !== "disabled" && <>
         <AccountMetrics theme={props.theme} reading={account} offline={online !== undefined && online !== "online"} />
         <MetricDivider theme={props.theme} />
