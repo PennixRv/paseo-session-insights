@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { observeCollaboration } from "../client/collaboration-state.ts";
-import { collaborationPill } from "../client/collaboration-presentation.ts";
+import { collaborationPill, teamworkRowText } from "../client/collaboration-presentation.ts";
 import { createCollaborationReader } from "../server/collaboration.ts";
 import { unavailableCollaboration } from "../shared/collaboration.ts";
 
@@ -64,6 +64,14 @@ test("offline and stale readings never advertise cached counts as live work", ()
     assert.deepEqual(collaborationPill(kind, value, true, true), { parts: [], uncertain: true });
     assert.deepEqual(collaborationPill(kind, value, false, false), { parts: [], uncertain: true });
   }
+});
+
+test("Teamwork rows name their lifecycle and do not repeat a batch or channel as metadata", () => {
+  const row = { scope: "project", project: "project", channel: "review", generation: "1", revision: 1,
+    batch: "review", assignment: "组件审查", member: "reviewer", state: "awaiting_review" } as const;
+  assert.deepEqual(teamworkRowText(row), { title: "组件审查", subtitle: "报告待审 · reviewer · review" });
+  assert.deepEqual(teamworkRowText({ ...row, assignment: null, member: null, state: "settling" }),
+    { title: "review", subtitle: "结算中" });
 });
 const delegation = {
   version: 2, owner: start.thread, serverId: start.serverId, controller: "parent-task", observedAt: 1, coverage: "complete", more: false,

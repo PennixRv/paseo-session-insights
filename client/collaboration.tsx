@@ -5,7 +5,7 @@ import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, AppState, Easing, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
-import { collaborationPill, delegationStages, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
+import { collaborationPill, delegationStages, teamworkRowText, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
@@ -287,18 +287,17 @@ export function installCollaboration(
             </TrackButton>
             {canOpenChat && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
           </View>;
-        }) : [...tRows.filter(row => !tDone(row)), ...(history ? tRows.filter(tDone) : [])].map(row =>
-          <View key={tKey(row)} testID="teamwork-activity-row" style={rowStyle}>
+        }) : [...tRows.filter(row => !tDone(row)), ...(history ? tRows.filter(tDone) : [])].map(row => {
+          const { title, subtitle } = teamworkRowText(row);
+          return <View key={tKey(row)} testID="teamwork-activity-row" style={rowStyle} accessible
+            accessibilityLabel={`${title}，${subtitle}`}>
             <StatusMark mark={teamworkStages[row.state].mark} colors={colors} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={titleStyle}>{row.assignment ?? row.member ?? row.batch ?? row.channel}</Text>
-              <Text numberOfLines={1} style={messageStyle}>
-                {[teamworkStages[row.state].label, row.assignment ? row.member : null,
-                  row.assignment || row.member ? row.batch : null,
-                  row.assignment || row.member || row.batch ? row.channel : null].filter(Boolean).join(" · ")}
-              </Text>
+              <Text numberOfLines={1} style={titleStyle}>{title}</Text>
+              <Text numberOfLines={1} style={messageStyle}>{subtitle}</Text>
             </View>
-          </View>)}
+          </View>;
+        })}
         {closed > 0 && <TrackButton label={`${history ? "收起" : "展开"}已结束（${closed}）`}
           highlight={colors.surface2} onPress={() => setHistory(!history)} style={rowStyle}>
           <Icon name={history ? "ChevronDown" : "ChevronRight"} size={14} color={colors.foregroundMuted} />

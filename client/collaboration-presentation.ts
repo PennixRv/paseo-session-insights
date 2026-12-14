@@ -27,6 +27,16 @@ export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentat
   settled_failed: { label: "结算失败", mark: "failed", terminal: true },
 };
 
+export function teamworkRowText(row: TeamworkActivityRow) {
+  const title = row.assignment ?? row.member ?? row.batch ?? row.channel;
+  const details = new Set([row.assignment ? row.member : null, row.batch, row.channel]);
+  details.delete(title);
+  return {
+    title,
+    subtitle: [teamworkStages[row.state].label, ...details].filter(Boolean).join(" · "),
+  };
+}
+
 function activeSegments<S extends string>(stages: Record<S, StagePresentation>, counts?: Record<S, number>) {
   if (!counts) return [];
   return (Object.keys(stages) as S[]).flatMap(stage => {
