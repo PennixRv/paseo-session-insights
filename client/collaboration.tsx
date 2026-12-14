@@ -1,5 +1,5 @@
 import {
-  useHosts, useWorkspaceLayout, type PluginClientContext, type PluginHostProps, type PluginHostNavigationActions,
+  useComposers, useHosts, useWorkspaceLayout, type PluginClientContext, type PluginHostProps, type PluginHostNavigationActions,
 } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -85,9 +85,11 @@ function focusRow(row: View | null) {
 
 type Observer = ReturnType<typeof observeCollaboration>;
 type Props = PluginHostProps & Target;
+type ActivityPosition = { row: string; offset: number };
 type PanelProps = Props & {
-  kind: Kind; close?: () => void; historyPage?: boolean; fullScreen?: boolean;
-  openCompactChat?: (row: DelegationActivityRow, controller: string) => void;
+  kind: Kind; close?: () => void; historyPage?: boolean;
+  position?: ActivityPosition;
+  openCompactChat?: (row: DelegationActivityRow, controller: string, position: ActivityPosition) => void;
   openLegacy?: (row: DelegationActivityRow, controller: string) => void;
 };
 
@@ -97,6 +99,9 @@ export function installCollaboration(
   subscribe: (listener: () => void) => () => void,
 ) {
   const sessions = new Map<string, { entry: SessionBinding; read: Observer }>();
+  const canRestoreActivity = typeof useComposers === "function" && typeof client.composers === "function";
+  let activityVisit = 0;
+  let activityReturn: { id: string; entry: SessionBinding; position: ActivityPosition; entered: boolean } | undefined;
 
   function useReading(props: Props, visible = true) {
     const entry = useSyncExternalStore(subscribe, () => getEntry(props.agentId));
@@ -118,45 +123,66 @@ export function installCollaboration(
       workspaceId={props.params.workspaceId ?? ""} rowKey={props.params.row ?? ""}
       controller={props.params.controller ?? ""} navigation={props.navigation} />,
   });
-  const compactActivityScreen = "delegation-activity-list";
   const compactChatScreen = "delegation-conversation";
-  const stopCompactActivity = client.addScreen({
-    id: compactActivityScreen,
-    title: names.delegation,
-    Component: props => <Panel {...props} kind="delegation" fullScreen
-      agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
-      openCompactChat={openCompactConversation(props.openScreen, props.params)} />,
-  });
   const stopCompactChat = client.addScreen({
     id: compactChatScreen,
     title: params => params.title?.trim() || "委派会话",
     Component: props => <CompactConversation {...props}
       agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
-      rowKey={props.params.row ?? ""} controller={props.params.controller ?? ""} />,
+      rowKey={props.params.row ?? ""} controller={props.params.controller ?? ""} visit={props.params.visit} />,
   });
 
-  function openCompactConversation(openScreen: PluginClientContext["openScreen"], target: Partial<Target>) {
-    return (row: DelegationActivityRow, controller: string) => openScreen({
-      screenId: compactChatScreen,
-      params: { agentId: target.agentId ?? "", workspaceId: target.workspaceId ?? "",
-        row: dKey(row), controller, title: row.title },
-    });
+  function openCompactConversation(openScreen: PluginClientContext["openScreen"], target: Partial<Target>, restore?: SessionBinding) {
+    return (row: DelegationActivityRow, controller: string, position: ActivityPosition) => {
+      const visit = restore && canRestoreActivity ? String(++activityVisit) : undefined;
+      activityReturn = visit && restore ? { id: visit, entry: restore, position, entered: false } : undefined;
+      openScreen({
+        screenId: compactChatScreen,
+        params: { agentId: target.agentId ?? "", workspaceId: target.workspaceId ?? "",
+          row: dKey(row), controller, title: row.title, ...(visit ? { visit } : {}) },
+      });
+    };
   }
 
-  function CompactConversation(props: Props & { rowKey: string; controller: string }) {
+  // The host closes the sheet on navigation. Reopen it only after this chat took focus
+  // away and the same bound composer is back on screen.
+  function TrackActivityVisit({ visit }: { visit: string }) {
+    const focused = useComposers({ focused: true })[0];
+    useEffect(() => {
+      if (!focused && !client.composers({ focused: true })[0] && activityReturn?.id === visit) {
+        activityReturn.entered = true;
+      }
+    }, [focused, visit]);
+    return null;
+  }
+
+  function RestoreActivity({ entry, open }: { entry: SessionBinding; open: (position: ActivityPosition) => void }) {
+    const focused = useComposers({ focused: true })[0];
+    useEffect(() => {
+      if (!focused || !activityReturn?.entered || activityReturn.entry !== entry) return;
+      if (focused !== client.composers({ focused: true })[0]) return;
+      const { position } = activityReturn;
+      activityReturn = undefined;
+      if (focused === client.composers({ agentId: entry.agentId })[0]) open(position);
+    }, [entry, focused, open]);
+    return null;
+  }
+
+  function CompactConversation(props: Props & { rowKey: string; controller: string; visit?: string }) {
     const { current, online } = useReading(props);
     const row = online && !current?.stale ? selectedDelegationRow(current?.value?.delegation, {
       key: props.rowKey, controller: props.controller,
     }) : undefined;
-    if (row?.conversation && typeof AgentChat === "function") {
-      return <AgentChat testID="delegation-native-conversation" hostId={props.host.id}
-        agentId={row.conversation.agentId} composer={false} />;
-    }
-    return <View style={{ padding: 16 }}>
-      <Text accessibilityLiveRegion="polite" style={{ color: props.theme.colors.foregroundMuted }}>
-        {online && (!current?.value || current.refreshing) ? "正在读取会话…" : "当前会话绑定无法核对。"}
-      </Text>
-    </View>;
+    return <>
+      {canRestoreActivity && props.visit && <TrackActivityVisit visit={props.visit} />}
+      {row?.conversation && typeof AgentChat === "function"
+        ? <AgentChat testID="delegation-native-conversation" hostId={props.host.id} agentId={row.conversation.agentId} composer={false} />
+        : <View style={{ padding: 16 }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: props.theme.colors.foregroundMuted }}>
+            {online && (!current?.value || current.refreshing) ? "正在读取会话…" : "当前会话绑定无法核对。"}
+          </Text>
+        </View>}
+    </>;
   }
 
   function LegacyConversation(props: Props & { rowKey: string; controller: string; navigation?: PluginHostNavigationActions }) {
@@ -200,6 +226,7 @@ export function installCollaboration(
     const list = useRef<ScrollViewHandle>(null);
     const listOffset = useRef(0);
     const rowRefs = useRef(new Map<string, View>());
+    const restoredPosition = useRef(false);
     const liveness = useRef(true);
     const pressing = useRef(false);
     const selected = selectedDelegationRow(delegation, selection);
@@ -254,7 +281,7 @@ export function installCollaboration(
         }
         setMessage("");
         if (props.openCompactChat && verified?.controller && typeof AgentChat === "function") {
-          props.openCompactChat(latest, verified.controller);
+          props.openCompactChat(latest, verified.controller, { row: dKey(latest), offset: listOffset.current });
           return;
         }
         setSelection({ key: dKey(latest), type: "chat", controller: verified?.controller ?? null,
@@ -298,8 +325,7 @@ export function installCollaboration(
     const tVisible = teamworkPanelRows(tRows, Boolean(props.historyPage && history));
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
 
-    return <View style={props.fullScreen ? { flex: 1, minWidth: 0, minHeight: 0 }
-      : { height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
+    return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
         {action("返回列表", back, "ArrowLeft")}
         <Text accessibilityRole="header" numberOfLines={1} style={{ ...titleStyle, flex: 1 }}>
@@ -314,6 +340,13 @@ export function installCollaboration(
         }, "PanelsTopLeft")}
       </View>}
       <ScrollView ref={list} style={selection ? { display: "none" } : { flexShrink: 1 }}
+        onContentSizeChange={props.position && ((_width, height) => {
+          const position = props.position;
+          if (!position || !height || restoredPosition.current || !dVisible.length) return;
+          restoredPosition.current = true;
+          list.current?.scrollTo({ y: position.offset, animated: false });
+          focusRow(rowRefs.current.get(position.row) ?? null);
+        })}
         onScroll={event => { if (!selection) listOffset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={32}
         contentContainerStyle={{ padding: 4 }}>
         {!!(message || warning) && <View style={rowStyle}>
@@ -413,41 +446,44 @@ export function installCollaboration(
         const { parts, uncertain } = presentation;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
           uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
-        // The public ComposerPill has one clipped icon slot; each state here needs its own icon and count.
-        return <TrackButton testID={`${kind}-pill`} label={label} highlight={colors.surface2}
-          onPress={() => {
-            if (kind === "delegation" && props.layout.compact && typeof props.openScreen === "function" && typeof AgentChat === "function") {
-              props.openScreen({ screenId: compactActivityScreen, params: { agentId: props.agentId, workspaceId: props.workspaceId } });
-              return;
-            }
-            props.openPopover(frame => <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
-              kind={kind} openLegacy={(row, controller) => {
-                frame.close();
-                frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
-                  row: dKey(row), controller } });
-              }} />);
-          }}
-          style={{ minHeight: 32, flexDirection: "row", alignItems: "center",
-            paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, borderWidth: 1, borderColor: colors.border,
-            backgroundColor: colors.surface1 }}>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-            style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Icon name={icons[kind]} size={14} color={colors.foregroundMuted} />
-            {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <StatusMark mark={part.mark} colors={colors} />
-              <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: props.theme.fontSize?.sm ?? 13, fontVariant: ["tabular-nums"] }}>
-                {part.count > 999 ? "999+" : part.count}
-              </Text>
-            </View>)}
-            {uncertain && (current?.refreshing && online
-              ? <RunningMark color={colors.foregroundMuted} />
-              : <Icon name="CircleHelp" size={14} color={colors.foregroundMuted} />)}
-          </View>
-        </TrackButton>;
+        function openActivity(position?: ActivityPosition) {
+          props.openPopover(frame => <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
+            kind={kind} position={position}
+            openCompactChat={kind === "delegation" && frame.layout.compact && typeof frame.openScreen === "function"
+              ? openCompactConversation(frame.openScreen, props, entry) : undefined}
+            openLegacy={(row, controller) => {
+              frame.close();
+              frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
+                row: dKey(row), controller } });
+            }} />);
+        }
+        return <>
+          {canRestoreActivity && kind === "delegation" && props.layout.compact && <RestoreActivity entry={entry} open={openActivity} />}
+          {/* The public ComposerPill clips its icon slot; each state needs its own icon and count. */}
+          <TrackButton testID={`${kind}-pill`} label={label} highlight={colors.surface2} onPress={() => openActivity()}
+            style={{ minHeight: 32, flexDirection: "row", alignItems: "center",
+              paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, borderWidth: 1, borderColor: colors.border,
+              backgroundColor: colors.surface1 }}>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Icon name={icons[kind]} size={14} color={colors.foregroundMuted} />
+              {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <StatusMark mark={part.mark} colors={colors} />
+                <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: props.theme.fontSize?.sm ?? 13, fontVariant: ["tabular-nums"] }}>
+                  {part.count > 999 ? "999+" : part.count}
+                </Text>
+              </View>)}
+              {uncertain && (current?.refreshing && online
+                ? <RunningMark color={colors.foregroundMuted} />
+                : <Icon name="CircleHelp" size={14} color={colors.foregroundMuted} />)}
+            </View>
+          </TrackButton>
+        </>;
       },
     })) : undefined;
 
   function remove(agentId: string, forget = true) {
+    if (activityReturn?.entry.agentId === agentId) activityReturn = undefined;
     sessions.get(agentId)?.read.dispose(forget);
     sessions.delete(agentId);
   }
@@ -473,7 +509,6 @@ export function installCollaboration(
       dispose?.forEach(stop => stop());
       stopHistory.forEach(stop => stop());
       stopLegacyScreen();
-      stopCompactActivity();
       stopCompactChat();
     },
   };
