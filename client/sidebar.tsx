@@ -42,6 +42,10 @@ export function SidebarMetrics({
   const metricSize = 14;
   const metricInk = { color: foreground, opacity: 0.82 };
   const columnGap = layout.compact ? 28 : 20;
+  const column = (index: number) => ({
+    width: "50%" as const,
+    ...(index % 2 === 0 ? { paddingRight: columnGap / 2 } : { paddingLeft: columnGap / 2 }),
+  });
   const renderMetric = (id: SessionMetricId) => {
     const reading = snapshot.metrics[id];
     const value = formatMetric(id, reading, true);
@@ -71,29 +75,28 @@ export function SidebarMetrics({
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         {sessionRows.map((id, index) => (
-          <View key={id} style={{
-            width: "50%", paddingBottom: 3,
-            ...(index % 2 === 0 ? { paddingRight: columnGap / 2 } : { paddingLeft: columnGap / 2 }),
-          }}>{renderMetric(id)}</View>
+          <View key={id} style={[column(index), { paddingBottom: 3 }]}>{renderMetric(id)}</View>
         ))}
       </View>
       <View testID="insights-workflow-section" style={{
-        borderTopColor: border, borderTopWidth: 1, paddingTop: 5, gap: 3 }}>
-        <Text accessibilityRole="header" style={{ color: foreground, fontSize: metricSize, fontWeight: "400" }}>
+        borderTopColor: border, borderTopWidth: 1, paddingTop: 6, gap: 4 }}>
+        <Text accessibilityRole="header" style={{ color: foreground, fontSize: metricSize, fontWeight: "500" }}>
           Trellis
         </Text>
-        <View style={{ flexDirection: "row", gap: 4 }}>
-          {detailGroups[2].ids.map(id => {
-            const reading = snapshot.metrics[id];
-            const value = formatMetric(id, reading, true);
-            return <View key={id} testID={`insights-sidebar-metric-${id}`} accessible
-              accessibilityLabel={[shortLabels[id], formatMetric(id, reading), stateLabels[reading.state]].filter(Boolean).join("，")}
-              style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ ...metricInk, fontSize: metricSize, fontVariant: ["tabular-nums"], textAlign: "left" }}>
-                {shortLabels[id]}{" "}{value}
-              </Text>
-            </View>;
-          })}
+        <View style={{ flexDirection: "row" }}>
+          {[0, 2].map(start => <View key={start} style={[column(start / 2), { flexDirection: "row", gap: 4 }]}>
+            {detailGroups[2].ids.slice(start, start + 2).map(id => {
+              const reading = snapshot.metrics[id];
+              const value = formatMetric(id, reading, true);
+              return <View key={id} testID={`insights-sidebar-metric-${id}`} accessible
+                accessibilityLabel={[shortLabels[id], formatMetric(id, reading), stateLabels[reading.state]].filter(Boolean).join("，")}
+                style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: metricSize, textAlign: "left" }}>
+                  {shortLabels[id]}{"\u00a0"}<Text style={{ color: foreground, fontWeight: "500", fontVariant: ["tabular-nums"] }}>{value}</Text>
+                </Text>
+              </View>;
+            })}
+          </View>)}
         </View>
       </View>
     </View>

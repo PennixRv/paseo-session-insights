@@ -3,48 +3,69 @@ import {
 } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AccessibilityInfo, AppState, findNodeHandle, Pressable, Text, useWindowDimensions, View } from "react-native";
-import { collaborationRpc, type Collaboration, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
+import { AccessibilityInfo, Animated, AppState, Easing, findNodeHandle, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
+import { collaborationPill, delegationStages, teamworkStages, type CollaborationKind as Kind } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
 
-type Kind = "delegation" | "teamwork";
 const names = { delegation: "并行委派", teamwork: "Teamwork" };
 const icons = {
-  delegation: { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9.5" y="2.5" width="5" height="4.5" rx="1.15"/><path d="M12 7v4m-6.5 6v-3.5A2.5 2.5 0 0 1 8 11h8a2.5 2.5 0 0 1 2.5 2.5V17"/><path d="m3 16 2.5 2.5L8 16m8 0 2.5 2.5L21 16"/><path d="M3.75 21.5h3.5m9.5 0h3.5"/></svg>' },
-  teamwork: { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="4.5" r="2"/><circle cx="4.5" cy="13" r="2"/><circle cx="19.5" cy="13" r="2"/><path d="M9 9a4 4 0 0 1 6 0M2 19a3.5 3.5 0 0 1 5-1.6M22 19a3.5 3.5 0 0 0-5-1.6"/><circle cx="12" cy="14.5" r="3.25"/></svg>' },
-};
-const delegateLabels: Record<DelegationActivityRow["stage"], string> = {
-  preparing: "准备中", pending: "等待接收", running: "执行中", blocked: "需处理",
-  candidate: "待验收", reconciling: "待核销", integrated: "已集成", retained: "已保全",
-};
-const teamLabels: Record<TeamworkActivityRow["state"], string> = {
-  queued: "排队", running: "执行中", idle: "空闲", awaiting_review: "报告待审",
-  needs_reconciliation: "需恢复", settled: "已结算", settled_failed: "结算失败",
+  delegation: { svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="4" height="4" rx="1"/><path d="M10 6v4m-5 4v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"/><rect x="3" y="14" width="4" height="4" rx="1"/><rect x="13" y="14" width="4" height="4" rx="1"/></svg>' },
+  teamwork: { svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="5" r="2"/><circle cx="4.5" cy="9" r="1.6"/><circle cx="15.5" cy="9" r="1.6"/><path d="M6.5 16v-1a3.5 3.5 0 0 1 7 0v1M2 15a3 3 0 0 1 2.5-2M18 15a3 3 0 0 0-2.5-2"/></svg>' },
 };
 const dKey = (row: DelegationActivityRow) => JSON.stringify([row.childId, row.binding, row.attempt]);
 const tKey = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch, row.assignment, row.member]);
-const dDone = (row: DelegationActivityRow) => row.stage === "integrated" || row.stage === "retained";
-const tDone = (row: TeamworkActivityRow) => row.state === "settled" || row.state === "settled_failed";
+const dDone = (row: DelegationActivityRow) => delegationStages[row.stage].terminal;
+const tDone = (row: TeamworkActivityRow) => teamworkStages[row.state].terminal;
 const quiet = () => () => {};
 const unset = () => undefined;
 
-function segments(value: Collaboration | undefined, kind: Kind) {
-  if (!value) return [];
-  const d = value.delegation.counts;
-  const t = value.teamwork.counts;
-  const groups = [
-    { icon: "TriangleAlert", label: "需处理", count: kind === "delegation" ? d.blocked : t.needs_reconciliation },
-    { icon: "PlayCircle", label: "执行中", count: kind === "delegation" ? d.running : t.running },
-    { icon: "Diamond", label: kind === "delegation" ? "待验收" : "报告待审",
-      count: kind === "delegation" ? d.candidate : t.awaiting_review },
-    { icon: "SquareDashed", label: kind === "delegation" ? "待核销" : "空闲",
-      count: kind === "delegation" ? d.reconciling : t.idle },
-    { icon: "Circle", label: "准备或排队", count: kind === "delegation" ? d.preparing + d.pending : t.queued },
-  ].filter(part => part.count > 0);
-  const done = kind === "delegation" ? d.integrated + d.retained : t.settled + t.settled_failed;
-  return groups.length ? groups : done ? [{ icon: "Check", label: "已结束", count: done }] : [];
+const markPaths = {
+  blocked: '<circle cx="8" cy="8" r="5"/><path d="M8 5.5v2.8m0 2v.1"/>',
+  running: '<path d="M8 2.3a5.7 5.7 0 0 1 5.7 5.7M8 13.7A5.7 5.7 0 0 1 2.3 8" /><circle cx="8" cy="8" r="2.4" fill="currentColor" stroke="none"/>',
+  review: '<path fill="currentColor" stroke="none" d="M8 3.25 12.75 8 8 12.75 3.25 8Z"/>',
+  reconciling: '<path d="M4 5h8M4 11h8M5 5q0 3 3 3t3 3M11 5q0 3-3 3t-3 3"/>',
+  pending: '<circle cx="8" cy="8" r="4.75" stroke-dasharray="1.8 2.5"/>',
+  preparing: '<circle cx="8" cy="8" r="4.5"/><path d="M8 6v4M6 8h4"/>',
+  idle: '<circle cx="8" cy="8" r="3.1"/>',
+  done: '<path d="m3.5 8 3 3 6-6"/>',
+  failed: '<path d="m5 5 6 6m-6 0 6-6"/>',
+};
+const marks = Object.fromEntries(Object.entries(markPaths).map(([mark, path]) => [mark, {
+  svg: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`,
+}])) as Record<keyof typeof markPaths, { svg: string }>;
+
+function RunningMark({ color }: { color: string }) {
+  const [angle] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const motion = Animated.loop(Animated.timing(angle, {
+      toValue: 1, duration: 1500, easing: Easing.linear, useNativeDriver: true, isInteraction: false,
+    }));
+    let mounted = true;
+    function setReduced(reduced: boolean) {
+      if (!mounted) return;
+      motion.stop();
+      angle.setValue(0);
+      if (!reduced) motion.start();
+    }
+    void AccessibilityInfo.isReduceMotionEnabled().then(setReduced).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduced);
+    return () => { mounted = false; subscription.remove(); motion.stop(); };
+  }, [angle]);
+  return <Animated.View style={{ transform: [{ rotate: angle.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }}>
+    <Icon icon={marks.running} size={14} color={color} />
+  </Animated.View>;
+}
+
+function StatusMark({ mark, colors }: { mark: keyof typeof marks; colors: PluginHostProps["theme"]["colors"] }) {
+  const color = mark === "blocked" ? colors.statusWarning : mark === "failed" ? colors.statusDanger
+    : mark === "done" || mark === "review" ? colors.statusSuccess
+      : mark === "running" || mark === "reconciling" ? colors.accent : colors.foregroundMuted;
+  return <View accessible={false} aria-hidden style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
+    {mark === "running" ? <RunningMark color={color} /> : <Icon icon={marks[mark]} size={14} color={color} />}
+  </View>;
 }
 
 function focusRow(row: View | null) {
@@ -56,7 +77,7 @@ function focusRow(row: View | null) {
 
 type Observer = ReturnType<typeof observeCollaboration>;
 type Props = PluginHostProps & Target;
-type PanelProps = Props & { kind: Kind; close(): void; openLegacy?: (row: DelegationActivityRow, controller: string) => void };
+type PanelProps = Props & { kind: Kind; close?: () => void; historyPage?: boolean; openLegacy?: (row: DelegationActivityRow, controller: string) => void };
 
 export function installCollaboration(
   client: PluginClientContext,
@@ -64,7 +85,6 @@ export function installCollaboration(
   subscribe: (listener: () => void) => () => void,
 ) {
   const sessions = new Map<string, { entry: SessionBinding; read: Observer }>();
-  const legacy = new Map<string, () => void>();
 
   function useReading(props: Props) {
     const entry = useSyncExternalStore(subscribe, () => getEntry(props.agentId));
@@ -119,7 +139,7 @@ export function installCollaboration(
     const view = current?.value?.[kind];
     const delegation = current?.value?.delegation;
     const team = current?.value?.teamwork;
-    const [history, setHistory] = useState(false);
+    const [history, setHistory] = useState(Boolean(props.historyPage));
     const [selection, setSelection] = useState<{ key: string; controller: string | null } &
       ({ type: "chat"; address: NonNullable<DelegationActivityRow["conversation"]> } | { type: "evidence" })>();
     const [message, setMessage] = useState("");
@@ -140,9 +160,9 @@ export function installCollaboration(
     }, []);
     useEffect(() => {
       setSelection(undefined);
-      setHistory(false);
+      setHistory(Boolean(props.historyPage));
       setMessage("");
-    }, [observer]);
+    }, [observer, props.historyPage]);
 
     function back() {
       setSelection(undefined);
@@ -212,9 +232,9 @@ export function installCollaboration(
           const currentTab = existingTab(conversation.agentId, conversation.workspaceId);
           if (!currentTab || currentTab.tabId !== existing.tabId) return;
           currentTab.hostLayout.focus(currentTab.tabId);
-          close();
+          close?.();
         }, "PanelsTopLeft")}
-        {action("关闭查看", close, "X")}
+        {close && action("关闭查看", close, "X")}
       </View>
       <ScrollView style={selection ? { display: "none" } : { flexShrink: 1 }}
         contentContainerStyle={{ padding: 12, gap: 4 }}>
@@ -227,21 +247,29 @@ export function installCollaboration(
           const key = dKey(row);
           return <View key={key} style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
             <Pressable ref={element => { if (element) rowRefs.current.set(key, element); else rowRefs.current.delete(key); }}
-              accessibilityRole="button" accessibilityLabel={`${row.title}，${delegateLabels[row.stage]}`}
+              accessibilityRole="button" accessibilityLabel={`${row.title}，${delegationStages[row.stage].label}`}
               onPress={() => { void open(row); }} testID="delegation-activity-row"
-              style={({ pressed }) => ({ minHeight: 48, flex: 1, padding: 8, gap: 3,
+              style={({ pressed }) => ({ minHeight: 48, flex: 1, padding: 8, flexDirection: "row", alignItems: "center", gap: 9,
                 borderRadius: 8, backgroundColor: pressed ? colors.surface1 : undefined })}>
-              <Text numberOfLines={2} style={titleStyle}>{row.title}</Text>
-              <Text style={messageStyle}>{delegateLabels[row.stage]}{row.archived ? " · 会话已归档" : ""}</Text>
+              <StatusMark mark={delegationStages[row.stage].mark} colors={colors} />
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                <Text numberOfLines={2} style={titleStyle}>{row.title}</Text>
+                <Text style={messageStyle}>{delegationStages[row.stage].label}{row.archived ? " · 会话已归档" : ""}</Text>
+              </View>
+              {row.conversation && <Icon name="ChevronRight" size={15} color={colors.foregroundMuted} />}
             </Pressable>
             {row.conversation && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
           </View>;
         }) : [...tRows.filter(row => !tDone(row)), ...(history ? tRows.filter(tDone) : [])].map(row =>
-          <View key={tKey(row)} testID="teamwork-activity-row" style={{ padding: 8, gap: 3 }}>
-            <Text numberOfLines={2} style={titleStyle}>{row.assignment ?? row.member ?? row.channel}</Text>
-            <Text style={messageStyle}>
-              {[row.channel, row.batch, row.assignment ? row.member : null, teamLabels[row.state]].filter(Boolean).join(" · ")}
-            </Text>
+          <View key={tKey(row)} testID="teamwork-activity-row"
+            style={{ minHeight: 48, padding: 8, flexDirection: "row", alignItems: "center", gap: 9 }}>
+            <StatusMark mark={teamworkStages[row.state].mark} colors={colors} />
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <Text numberOfLines={2} style={titleStyle}>{row.assignment ?? row.member ?? row.channel}</Text>
+              <Text style={messageStyle}>
+                {[row.channel, row.batch, row.assignment ? row.member : null, teamworkStages[row.state].label].filter(Boolean).join(" · ")}
+              </Text>
+            </View>
           </View>)}
         {closed > 0 && action(history ? `收起已结束（${closed}）` : `展开已结束（${closed}）`, () => setHistory(!history))}
         {kind === "delegation" && delegation?.more && <Text style={messageStyle}>仅显示已核对的前 {entries} 项。</Text>}
@@ -267,6 +295,21 @@ export function installCollaboration(
   }
 
   const namesByKind = ["delegation", "teamwork"] as const;
+  const stopHistory = namesByKind.flatMap(kind => {
+    const id = `${kind}-history`;
+    const title = `${names[kind]}记录`;
+    return [
+      client.addScreen({ id, title, Component: props => <Panel {...props} kind={kind} historyPage
+        agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
+        openLegacy={(row, controller) => props.openScreen({ screenId, params: {
+          controllerAgent: props.params.agentId, workspaceId: props.params.workspaceId, row: dKey(row), controller,
+        } })} /> }),
+      client.addCommandCenterItem({ id, context: "agent", title, icon: icons[kind],
+        onSelect: ({ agent, workspace, openScreen }) => openScreen({ screenId: id, params: {
+          agentId: agent.id, workspaceId: workspace.id,
+        } }) }),
+    ];
+  });
   const dispose = typeof client.addComposerPillItem === "function" ? namesByKind.map(kind =>
     client.addComposerPillItem({
       id: kind === "delegation" ? "delegation-activity" : "teamwork-activity",
@@ -274,11 +317,9 @@ export function installCollaboration(
       Component: props => {
         const { current, online, entry } = useReading(props);
         const { colors } = props.theme;
-        const parts = segments(current?.value, kind);
-        const view = current?.value?.[kind];
-        if (!entry?.runtimeId || (!view && online) ||
-            online && !current?.stale && !parts.length && view?.coverage === "complete") return null;
-        const uncertain = !online || current?.stale || view?.coverage !== "complete";
+        const presentation = collaborationPill(kind, current?.value, current?.stale ?? false, online);
+        if (!entry?.runtimeId || !presentation) return null;
+        const { parts, uncertain } = presentation;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
           uncertain ? "状态未完整核对" : ""].filter(Boolean).join("，");
         return <Pressable testID={`${kind}-pill`} accessibilityRole="button" accessibilityLabel={label}
@@ -288,14 +329,14 @@ export function installCollaboration(
               frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
                 row: dKey(row), controller } });
             }} />)}
-          style={({ pressed }) => ({ minHeight: 26, flexDirection: "row", alignItems: "center", gap: 4,
-            paddingHorizontal: 7, borderRadius: 20, borderWidth: 1, borderColor: colors.border,
-            backgroundColor: colors.surface1, opacity: pressed ? 0.75 : 1 })}>
-          <View accessible={false} aria-hidden style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-            <Icon icon={icons[kind]} size={16} color={colors.foreground} />
-            {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              <Icon name={part.icon} size={11} color={colors.foregroundMuted} />
-              <Text style={{ color: colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+          style={({ pressed }) => ({ minHeight: 28, flexDirection: "row", alignItems: "center",
+            paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: colors.border,
+            backgroundColor: pressed ? colors.surface2 : colors.surface1 })}>
+          <View accessible={false} aria-hidden style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+            <Icon icon={icons[kind]} size={15} color={colors.foregroundMuted} />
+            {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+              <StatusMark mark={part.mark} colors={colors} />
+              <Text style={{ color: colors.foreground, fontSize: props.theme.fontSize?.sm ?? 13, fontVariant: ["tabular-nums"] }}>
                 {part.count > 999 ? "999+" : part.count}
               </Text>
             </View>)}
@@ -308,8 +349,6 @@ export function installCollaboration(
   function remove(agentId: string) {
     sessions.get(agentId)?.read.dispose();
     sessions.delete(agentId);
-    legacy.get(agentId)?.();
-    legacy.delete(agentId);
   }
 
   const foreground = (state: string | null) => state !== "background" && state !== "inactive";
@@ -324,19 +363,13 @@ export function installCollaboration(
       const read = observeCollaboration(entry.runtimeId, () => client.rpc(collaborationRpc, target));
       read.setForeground(foreground(AppState.currentState));
       sessions.set(entry.agentId, { entry, read });
-      if (!dispose && typeof client.addComposerPill === "function") {
-        const items = namesByKind.map(kind => client.addComposerPill({
-          ...target, id: `${kind}-activity`, button: { title: names[kind], label: " ", icon: icons[kind],
-            behavior: { kind: "popover", Content: props => <Panel {...props} {...target} kind={kind} /> } },
-        }));
-        legacy.set(entry.agentId, () => { for (const item of items) item.remove(); });
-      }
     },
     remove,
     dispose() {
       app.remove();
       for (const id of sessions.keys()) remove(id);
       dispose?.forEach(stop => stop());
+      stopHistory.forEach(stop => stop());
       stopLegacyScreen();
     },
   };

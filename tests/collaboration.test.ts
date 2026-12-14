@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { observeCollaboration } from "../client/collaboration-state.ts";
+import { collaborationPill } from "../client/collaboration-presentation.ts";
 import { createCollaborationReader } from "../server/collaboration.ts";
 import { unavailableCollaboration } from "../shared/collaboration.ts";
 
@@ -10,6 +11,40 @@ const start = { root: "/project", serverId: "host", thread: "thread" };
 const childId = "child-id";
 const attempt = "1".repeat(32);
 const digest = "2".repeat(64);
+
+test("terminal states never keep either activity pill on the rail; a new run restores it", () => {
+  const value = unavailableCollaboration(start.thread);
+  value.delegation.coverage = value.teamwork.coverage = "complete";
+  value.delegation.counts.integrated = 2;
+  value.delegation.counts.retained = 1;
+  value.teamwork.counts.settled = 8;
+  value.teamwork.counts.settled_failed = 1;
+  assert.equal(collaborationPill("delegation", value, false, true), null);
+  assert.equal(collaborationPill("teamwork", value, false, true), null);
+  value.delegation.counts.running = 2;
+  value.delegation.counts.reconciling = 1;
+  value.delegation.counts.pending = 1;
+  value.delegation.counts.preparing = 1;
+  value.teamwork.counts.needs_reconciliation = 1;
+  value.teamwork.counts.queued = 1;
+  value.teamwork.counts.awaiting_review = 2;
+  value.teamwork.counts.idle = 3;
+  assert.deepEqual(collaborationPill("delegation", value, false, true)?.parts.map(({ mark, count }) => [mark, count]),
+    [["running", 2], ["reconciling", 1], ["pending", 1], ["preparing", 1]]);
+  assert.deepEqual(collaborationPill("teamwork", value, false, true)?.parts.map(({ mark, count }) => [mark, count]),
+    [["blocked", 1], ["review", 2], ["pending", 1], ["idle", 3]]);
+});
+
+test("cannot infer settlement from partial data or a truncated delegation window", () => {
+  const value = unavailableCollaboration(start.thread);
+  value.delegation.coverage = value.teamwork.coverage = "complete";
+  value.delegation.more = value.teamwork.more = true;
+  value.teamwork.counts.settled = 128;
+  assert.deepEqual(collaborationPill("delegation", value, false, true), { parts: [], uncertain: true });
+  assert.equal(collaborationPill("teamwork", value, false, true), null);
+  value.teamwork.coverage = "partial";
+  assert.deepEqual(collaborationPill("teamwork", value, false, true), { parts: [], uncertain: true });
+});
 const delegation = {
   version: 2, owner: start.thread, serverId: start.serverId, controller: "parent-task", observedAt: 1, coverage: "complete", more: false,
   rows: [{ childId, task: "child", title: "工作包", attempt, stage: "candidate", agentId: "child-agent", workspaceId: "child-workspace",
