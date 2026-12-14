@@ -86,8 +86,7 @@ function focusRow(row: View | null) {
 type Observer = ReturnType<typeof observeCollaboration>;
 type Props = PluginHostProps & Target;
 type PanelProps = Props & {
-  kind: Kind; close?: () => void; historyPage?: boolean;
-  compactChat?: { rowKey: string; controller: string };
+  kind: Kind; close?: () => void; historyPage?: boolean; fullScreen?: boolean;
   openCompactChat?: (row: DelegationActivityRow, controller: string) => void;
   openLegacy?: (row: DelegationActivityRow, controller: string) => void;
 };
@@ -119,14 +118,46 @@ export function installCollaboration(
       workspaceId={props.params.workspaceId ?? ""} rowKey={props.params.row ?? ""}
       controller={props.params.controller ?? ""} navigation={props.navigation} />,
   });
+  const compactActivityScreen = "delegation-activity-list";
   const compactChatScreen = "delegation-conversation";
+  const stopCompactActivity = client.addScreen({
+    id: compactActivityScreen,
+    title: names.delegation,
+    Component: props => <Panel {...props} kind="delegation" fullScreen
+      agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
+      openCompactChat={openCompactConversation(props.openScreen, props.params)} />,
+  });
   const stopCompactChat = client.addScreen({
     id: compactChatScreen,
-    title: "委派会话",
-    Component: props => <Panel {...props} kind="delegation"
+    title: params => params.title?.trim() || "委派会话",
+    Component: props => <CompactConversation {...props}
       agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
-      compactChat={{ rowKey: props.params.row ?? "", controller: props.params.controller ?? "" }} />,
+      rowKey={props.params.row ?? ""} controller={props.params.controller ?? ""} />,
   });
+
+  function openCompactConversation(openScreen: PluginClientContext["openScreen"], target: Partial<Target>) {
+    return (row: DelegationActivityRow, controller: string) => openScreen({
+      screenId: compactChatScreen,
+      params: { agentId: target.agentId ?? "", workspaceId: target.workspaceId ?? "",
+        row: dKey(row), controller, title: row.title },
+    });
+  }
+
+  function CompactConversation(props: Props & { rowKey: string; controller: string }) {
+    const { current, online } = useReading(props);
+    const row = online && !current?.stale ? selectedDelegationRow(current?.value?.delegation, {
+      key: props.rowKey, controller: props.controller,
+    }) : undefined;
+    if (row?.conversation && typeof AgentChat === "function") {
+      return <AgentChat testID="delegation-native-conversation" hostId={props.host.id}
+        agentId={row.conversation.agentId} composer={false} />;
+    }
+    return <View style={{ padding: 16 }}>
+      <Text accessibilityLiveRegion="polite" style={{ color: props.theme.colors.foregroundMuted }}>
+        {online && (!current?.value || current.refreshing) ? "正在读取会话…" : "当前会话绑定无法核对。"}
+      </Text>
+    </View>;
+  }
 
   function LegacyConversation(props: Props & { rowKey: string; controller: string; navigation?: PluginHostNavigationActions }) {
     const { current, online, observer } = useReading(props);
@@ -162,11 +193,8 @@ export function installCollaboration(
     const team = current?.value?.teamwork;
     const [history, setHistory] = useState(Boolean(props.historyPage));
     type Selection = { key: string; controller: string | null } &
-      ({ type: "chat"; address?: NonNullable<DelegationActivityRow["conversation"]> } | { type: "evidence" });
-    const compactRow = props.compactChat?.rowKey;
-    const compactController = props.compactChat?.controller;
-    const [selection, setSelection] = useState<Selection | undefined>(() =>
-      compactRow && compactController ? { key: compactRow, controller: compactController, type: "chat" } : undefined);
+      ({ type: "chat"; address: NonNullable<DelegationActivityRow["conversation"]> } | { type: "evidence" });
+    const [selection, setSelection] = useState<Selection>();
     const [message, setMessage] = useState("");
     const [opening, setOpening] = useState<string>();
     const list = useRef<ScrollViewHandle>(null);
@@ -177,8 +205,8 @@ export function installCollaboration(
     const selected = selectedDelegationRow(delegation, selection);
     const latestConversation = selected?.conversation;
     const conversation = online && !current?.stale && selection?.type === "chat" &&
-      latestConversation && (!selection.address || (selection.address.agentId === latestConversation.agentId &&
-        selection.address.workspaceId === latestConversation.workspaceId)) ? latestConversation : null;
+      selection.address.agentId === latestConversation?.agentId &&
+      selection.address.workspaceId === latestConversation.workspaceId ? latestConversation : null;
     const { height } = useWindowDimensions();
     const panelHeight = layout.compact ? Math.min(580, Math.floor(height * 0.65)) : Math.min(440, Math.floor(height * 0.65));
     useEffect(() => {
@@ -186,12 +214,12 @@ export function installCollaboration(
       return () => { liveness.current = false; };
     }, []);
     useEffect(() => {
-      setSelection(compactRow && compactController ? { key: compactRow, controller: compactController, type: "chat" } : undefined);
+      setSelection(undefined);
       setHistory(Boolean(props.historyPage));
       setMessage("");
       setOpening(undefined);
       listOffset.current = 0;
-    }, [observer, props.historyPage, compactRow, compactController]);
+    }, [observer, props.historyPage]);
 
     function back() {
       if (selected && dDone(selected)) setHistory(true);
@@ -270,7 +298,7 @@ export function installCollaboration(
     const tVisible = teamworkPanelRows(tRows, Boolean(props.historyPage && history));
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
 
-    return <View style={props.compactChat ? { flex: 1, minWidth: 0, minHeight: 0 }
+    return <View style={props.fullScreen ? { flex: 1, minWidth: 0, minHeight: 0 }
       : { height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
         {action("返回列表", back, "ArrowLeft")}
@@ -357,10 +385,8 @@ export function installCollaboration(
     return [
       client.addScreen({ id, title, Component: props => <Panel {...props} kind={kind} historyPage
         agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
-        openCompactChat={kind === "delegation" && props.layout.compact && typeof props.openScreen === "function" ? (row, controller) =>
-          props.openScreen({ screenId: compactChatScreen, params: {
-            agentId: props.params.agentId, workspaceId: props.params.workspaceId, row: dKey(row), controller,
-          } }) : undefined}
+        openCompactChat={kind === "delegation" && props.layout.compact && typeof props.openScreen === "function"
+          ? openCompactConversation(props.openScreen, props.params) : undefined}
         openLegacy={(row, controller) => props.openScreen({ screenId, params: {
           controllerAgent: props.params.agentId, workspaceId: props.params.workspaceId, row: dKey(row), controller,
         } })} /> }),
@@ -389,16 +415,18 @@ export function installCollaboration(
           uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
         // The public ComposerPill has one clipped icon slot; each state here needs its own icon and count.
         return <TrackButton testID={`${kind}-pill`} label={label} highlight={colors.surface2}
-          onPress={() => props.openPopover(frame => <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
-            openCompactChat={kind === "delegation" && frame.layout.compact && typeof frame.openScreen === "function" ? (row, controller) =>
-              frame.openScreen({ screenId: compactChatScreen, params: {
-                agentId: props.agentId, workspaceId: props.workspaceId, row: dKey(row), controller,
-              } }) : undefined}
-            kind={kind} openLegacy={(row, controller) => {
-              frame.close();
-              frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
-                row: dKey(row), controller } });
-            }} />)}
+          onPress={() => {
+            if (kind === "delegation" && props.layout.compact && typeof props.openScreen === "function" && typeof AgentChat === "function") {
+              props.openScreen({ screenId: compactActivityScreen, params: { agentId: props.agentId, workspaceId: props.workspaceId } });
+              return;
+            }
+            props.openPopover(frame => <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
+              kind={kind} openLegacy={(row, controller) => {
+                frame.close();
+                frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
+                  row: dKey(row), controller } });
+              }} />);
+          }}
           style={{ minHeight: 32, flexDirection: "row", alignItems: "center",
             paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, borderWidth: 1, borderColor: colors.border,
             backgroundColor: colors.surface1 }}>
@@ -445,6 +473,7 @@ export function installCollaboration(
       dispose?.forEach(stop => stop());
       stopHistory.forEach(stop => stop());
       stopLegacyScreen();
+      stopCompactActivity();
       stopCompactChat();
     },
   };
