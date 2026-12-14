@@ -75,20 +75,39 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
     const pending = (async () => {
       const initial = await resolve(paseo, target);
       if (!initial || signal.aborted) return unavailableCollaboration(null);
+      const readDelegation = () => run(["task", "delegation", "--thread", initial.thread, "--server-id", initial.serverId, "--activity"],
+        initial.root, 4_000);
       const [delegated, team] = await Promise.allSettled([
-        run(["task", "delegation", "--thread", initial.thread, "--server-id", initial.serverId, "--activity"],
-          initial.root, 4_000).then(value => delegation(value, initial, paseo.agents)),
+        readDelegation().then(value => delegation(value, initial, paseo.agents)),
         run(["teamwork", "activity", "--owner-session", initial.thread, "--view-version", "2"], initial.root, 4_000).then(value => {
           const { version: _version, owner, ...projected } = teamworkSource.parse(value);
           if (owner !== initial.thread) throw new Error("Teamwork ownership differs");
           return projected;
         }),
       ]);
+      const result = unavailableCollaboration(initial.thread);
+      if (delegated.status === "fulfilled") {
+        if (!delegated.value.rows.some(row => row.conversation)) result.delegation = delegated.value;
+        else {
+          // The same Codex thread can select a different Trellis task while the sources are in flight.
+          const current = await readDelegation().then(value => delegationSource.parse(value)).catch(() => null);
+          if (current?.owner === initial.thread && current.serverId === initial.serverId &&
+              current.controller === delegated.value.controller) {
+            const rows = current.rows.flatMap(raw => {
+              const parsed = delegationSourceRow.safeParse(raw);
+              return parsed.success ? [parsed.data] : [];
+            });
+            const stillBound = delegated.value.rows.every(row => !row.conversation || rows.some(latest =>
+              latest.childId === row.childId && latest.binding === row.binding && latest.attempt === row.attempt &&
+              latest.agentId === row.conversation?.agentId && latest.workspaceId === row.conversation.workspaceId &&
+              latest.serverId === initial.serverId && !latest.archived));
+            if (stillBound) result.delegation = delegated.value;
+          }
+        }
+      }
+      if (team.status === "fulfilled") result.teamwork = team.value;
       const final = await resolve(paseo, target);
       if (signal.aborted || binding(final) !== binding(initial)) return unavailableCollaboration(null);
-      const result = unavailableCollaboration(initial.thread);
-      if (delegated.status === "fulfilled") result.delegation = delegated.value;
-      if (team.status === "fulfilled") result.teamwork = team.value;
       return collaborationOutput.parse(result);
     })().catch(() => unavailableCollaboration(null)).finally(() => {
       readers--;

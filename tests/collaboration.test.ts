@@ -130,7 +130,7 @@ test("two callers share a read; a replaced attempt cannot open its old conversat
     throw new Error("teamwork read unavailable");
   }, new AbortController().signal);
   const [one, two] = await Promise.all([read(paseo, target), read(paseo, target)]);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.equal(one, two);
   assert.equal(one.delegation.rows[0].conversation?.agentId, "child-agent");
   assert.equal(one.delegation.counts.candidate, 1);
@@ -139,6 +139,18 @@ test("two callers share a read; a replaced attempt cannot open its old conversat
   const replaced = await read(paseo, target);
   assert.equal(replaced.delegation.rows[0].conversation, null);
   assert.equal(replaced.delegation.rows[0].evidence, ".trellis/tasks/child");
+});
+
+test("an actionable delegation cannot survive a task switch within the same thread", async () => {
+  let reads = 0;
+  const read = createCollaborationReader(async () => start, async args => {
+    if (args[0] !== "task") throw new Error("teamwork not involved");
+    return reads++ === 0 ? delegation : { ...delegation, controller: "new-task", rows: [] };
+  }, new AbortController().signal);
+  const result = await read(fakePaseo(() => attempt), target);
+  assert.equal(result.thread, start.thread);
+  assert.equal(result.delegation.coverage, "unavailable");
+  assert.deepEqual(result.delegation.rows, []);
 });
 
 test("changed controller thread discards both projections and never exposes stale rows", async () => {
