@@ -79,11 +79,11 @@ export function SidebarMetrics({
         ))}
       </View>
       <View testID="insights-workflow-section" style={{
-        borderTopColor: border, borderTopWidth: 1, paddingTop: 6, gap: 4 }}>
+        borderTopColor: border, borderTopWidth: 1, paddingTop: 8, paddingBottom: 5, gap: 6 }}>
         <Text accessibilityRole="header" style={{ color: foreground, fontSize: metricSize, fontWeight: "500" }}>
           Trellis
         </Text>
-        <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flexDirection: "row", gap: layout.compact ? 16 : 18 }}>
           {detailGroups[2].ids.map(id => {
             const reading = snapshot.metrics[id];
             const value = formatMetric(id, reading, true);
