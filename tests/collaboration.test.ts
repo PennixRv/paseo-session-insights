@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { observeCollaboration } from "../client/collaboration-state.ts";
-import { collaborationPill, teamworkPanelRows, teamworkRowText } from "../client/collaboration-presentation.ts";
+import { collaborationPill, delegationRowKey, selectedDelegationRow, teamworkPanelRows, teamworkRowText } from "../client/collaboration-presentation.ts";
 import { createCollaborationReader } from "../server/collaboration.ts";
 import { unavailableCollaboration } from "../shared/collaboration.ts";
 
@@ -138,6 +138,12 @@ test("two callers share a read; a replaced attempt cannot open its old conversat
   assert.equal(one, two);
   assert.equal(one.delegation.rows[0].conversation?.agentId, "child-agent");
   assert.equal(one.delegation.counts.candidate, 1);
+  const selection = { key: delegationRowKey(one.delegation.rows[0]), controller: one.delegation.controller };
+  assert.equal(selectedDelegationRow(one.delegation, selection)?.conversation?.agentId, "child-agent");
+  assert.equal(selectedDelegationRow({ ...one.delegation, controller: "new-task" }, selection), undefined);
+  assert.equal(selectedDelegationRow({
+    ...one.delegation, rows: [{ ...one.delegation.rows[0], attempt: "3".repeat(32) }],
+  }, selection), undefined);
   assert.equal(one.teamwork.coverage, "unavailable");
   activeAttempt = "3".repeat(32);
   const replaced = await read(paseo, target);

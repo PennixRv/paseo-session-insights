@@ -4,6 +4,18 @@ export type CollaborationKind = "delegation" | "teamwork";
 export type CollaborationMark = "blocked" | "running" | "review" | "reconciling" | "pending" | "preparing" | "idle" | "done" | "failed";
 type StagePresentation = { label: string; mark: CollaborationMark; terminal?: true };
 
+export function delegationRowKey(row: DelegationActivityRow) {
+  return JSON.stringify([row.childId, row.binding, row.attempt]);
+}
+
+export function selectedDelegationRow(
+  view: Collaboration["delegation"] | undefined,
+  selection: { key: string; controller: string | null } | undefined,
+) {
+  if (!selection || !view || selection.controller !== view.controller) return undefined;
+  return view.rows.find(row => delegationRowKey(row) === selection.key);
+}
+
 // Like the native Subagents track, show what needs attention before working and waiting.
 export const delegationStages: Record<DelegationActivityRow["stage"], StagePresentation> = {
   blocked: { label: "需处理", mark: "blocked" },

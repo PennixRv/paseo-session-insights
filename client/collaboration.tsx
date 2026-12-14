@@ -5,14 +5,13 @@ import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, AppState, Easing, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
-import { collaborationPill, delegationStages, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
+import { collaborationPill, delegationRowKey as dKey, delegationStages, selectedDelegationRow, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
 
 const names = { delegation: "并行委派", teamwork: "Teamwork" };
 const icons = { delegation: "Workflow", teamwork: "UsersRound" } as const;
-const dKey = (row: DelegationActivityRow) => JSON.stringify([row.childId, row.binding, row.attempt]);
 const tKey = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch, row.assignment, row.member]);
 const dDone = (row: DelegationActivityRow) => delegationStages[row.stage].terminal;
 const tDone = (row: TeamworkActivityRow) => teamworkStages[row.state].terminal;
@@ -86,7 +85,12 @@ function focusRow(row: View | null) {
 
 type Observer = ReturnType<typeof observeCollaboration>;
 type Props = PluginHostProps & Target;
-type PanelProps = Props & { kind: Kind; close?: () => void; historyPage?: boolean; openLegacy?: (row: DelegationActivityRow, controller: string) => void };
+type PanelProps = Props & {
+  kind: Kind; close?: () => void; historyPage?: boolean;
+  compactChat?: { rowKey: string; controller: string };
+  openCompactChat?: (row: DelegationActivityRow, controller: string) => void;
+  openLegacy?: (row: DelegationActivityRow, controller: string) => void;
+};
 
 export function installCollaboration(
   client: PluginClientContext,
@@ -114,6 +118,14 @@ export function installCollaboration(
     Component: props => <LegacyConversation {...props} agentId={props.params.controllerAgent ?? ""}
       workspaceId={props.params.workspaceId ?? ""} rowKey={props.params.row ?? ""}
       controller={props.params.controller ?? ""} navigation={props.navigation} />,
+  });
+  const compactChatScreen = "delegation-conversation";
+  const stopCompactChat = client.addScreen({
+    id: compactChatScreen,
+    title: "委派会话",
+    Component: props => <Panel {...props} kind="delegation"
+      agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
+      compactChat={{ rowKey: props.params.row ?? "", controller: props.params.controller ?? "" }} />,
   });
 
   function LegacyConversation(props: Props & { rowKey: string; controller: string; navigation?: PluginHostNavigationActions }) {
@@ -149,8 +161,12 @@ export function installCollaboration(
     const delegation = current?.value?.delegation;
     const team = current?.value?.teamwork;
     const [history, setHistory] = useState(Boolean(props.historyPage));
-    const [selection, setSelection] = useState<{ key: string; controller: string | null } &
-      ({ type: "chat"; address: NonNullable<DelegationActivityRow["conversation"]> } | { type: "evidence" })>();
+    type Selection = { key: string; controller: string | null } &
+      ({ type: "chat"; address?: NonNullable<DelegationActivityRow["conversation"]> } | { type: "evidence" });
+    const compactRow = props.compactChat?.rowKey;
+    const compactController = props.compactChat?.controller;
+    const [selection, setSelection] = useState<Selection | undefined>(() =>
+      compactRow && compactController ? { key: compactRow, controller: compactController, type: "chat" } : undefined);
     const [message, setMessage] = useState("");
     const [opening, setOpening] = useState<string>();
     const list = useRef<ScrollViewHandle>(null);
@@ -158,12 +174,11 @@ export function installCollaboration(
     const rowRefs = useRef(new Map<string, View>());
     const liveness = useRef(true);
     const pressing = useRef(false);
-    const selected = selection && selection.controller === delegation?.controller
-      ? delegation?.rows.find(row => dKey(row) === selection.key) : undefined;
+    const selected = selectedDelegationRow(delegation, selection);
     const latestConversation = selected?.conversation;
     const conversation = online && !current?.stale && selection?.type === "chat" &&
-      selection.address.agentId === latestConversation?.agentId &&
-      selection.address.workspaceId === latestConversation.workspaceId ? latestConversation : null;
+      latestConversation && (!selection.address || (selection.address.agentId === latestConversation.agentId &&
+        selection.address.workspaceId === latestConversation.workspaceId)) ? latestConversation : null;
     const { height } = useWindowDimensions();
     const panelHeight = layout.compact ? Math.min(580, Math.floor(height * 0.65)) : Math.min(440, Math.floor(height * 0.65));
     useEffect(() => {
@@ -171,12 +186,12 @@ export function installCollaboration(
       return () => { liveness.current = false; };
     }, []);
     useEffect(() => {
-      setSelection(undefined);
+      setSelection(compactRow && compactController ? { key: compactRow, controller: compactController, type: "chat" } : undefined);
       setHistory(Boolean(props.historyPage));
       setMessage("");
       setOpening(undefined);
       listOffset.current = 0;
-    }, [observer, props.historyPage]);
+    }, [observer, props.historyPage, compactRow, compactController]);
 
     function back() {
       if (selected && dDone(selected)) setHistory(true);
@@ -210,6 +225,10 @@ export function installCollaboration(
           return;
         }
         setMessage("");
+        if (props.openCompactChat && verified?.controller && typeof AgentChat === "function") {
+          props.openCompactChat(latest, verified.controller);
+          return;
+        }
         setSelection({ key: dKey(latest), type: "chat", controller: verified?.controller ?? null,
           address: latest.conversation });
       } finally {
@@ -251,7 +270,8 @@ export function installCollaboration(
     const tVisible = teamworkPanelRows(tRows, Boolean(props.historyPage && history));
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
 
-    return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
+    return <View style={props.compactChat ? { flex: 1, minWidth: 0, minHeight: 0 }
+      : { height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
         {action("返回列表", back, "ArrowLeft")}
         <Text accessibilityRole="header" numberOfLines={1} style={{ ...titleStyle, flex: 1 }}>
@@ -315,7 +335,8 @@ export function installCollaboration(
           ? <AgentChat testID="delegation-native-conversation" hostId={props.host.id} agentId={conversation.agentId} composer={false} />
           : <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
             {selection.type === "chat" && <Text style={messageStyle}>
-              {conversation ? "当前 Paseo 客户端没有内嵌查看能力。" : "当前会话绑定无法核对。"}
+              {conversation ? "当前 Paseo 客户端没有内嵌查看能力。"
+                : online && (!current?.value || current.refreshing) ? "正在读取会话…" : "当前会话绑定无法核对。"}
             </Text>}
             {selection.type === "chat" && conversation && selected && props.openLegacy && delegation?.controller &&
               action("使用 Paseo 打开会话", () => props.openLegacy?.(selected, delegation.controller!))}
@@ -336,6 +357,10 @@ export function installCollaboration(
     return [
       client.addScreen({ id, title, Component: props => <Panel {...props} kind={kind} historyPage
         agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
+        openCompactChat={kind === "delegation" && props.layout.compact && typeof props.openScreen === "function" ? (row, controller) =>
+          props.openScreen({ screenId: compactChatScreen, params: {
+            agentId: props.params.agentId, workspaceId: props.params.workspaceId, row: dKey(row), controller,
+          } }) : undefined}
         openLegacy={(row, controller) => props.openScreen({ screenId, params: {
           controllerAgent: props.params.agentId, workspaceId: props.params.workspaceId, row: dKey(row), controller,
         } })} /> }),
@@ -365,6 +390,10 @@ export function installCollaboration(
         // The public ComposerPill has one clipped icon slot; each state here needs its own icon and count.
         return <TrackButton testID={`${kind}-pill`} label={label} highlight={colors.surface2}
           onPress={() => props.openPopover(frame => <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
+            openCompactChat={kind === "delegation" && frame.layout.compact && typeof frame.openScreen === "function" ? (row, controller) =>
+              frame.openScreen({ screenId: compactChatScreen, params: {
+                agentId: props.agentId, workspaceId: props.workspaceId, row: dKey(row), controller,
+              } }) : undefined}
             kind={kind} openLegacy={(row, controller) => {
               frame.close();
               frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
@@ -416,6 +445,7 @@ export function installCollaboration(
       dispose?.forEach(stop => stop());
       stopHistory.forEach(stop => stop());
       stopLegacyScreen();
+      stopCompactChat();
     },
   };
 }
