@@ -36,7 +36,7 @@ function activeSegments<S extends string>(stages: Record<S, StagePresentation>, 
 
 export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean) {
   const view = value?.[kind];
-  if (online && !stale && !view) return null;
+  if (online && !view) return null;
   const parts = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);

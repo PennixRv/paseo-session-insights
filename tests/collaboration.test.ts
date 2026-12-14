@@ -42,6 +42,7 @@ test("cannot infer settlement from partial data or a truncated delegation window
   value.teamwork.counts.settled = 128;
   assert.deepEqual(collaborationPill("delegation", value, false, true), { parts: [], uncertain: true });
   assert.equal(collaborationPill("teamwork", value, false, true), null);
+  assert.equal(collaborationPill("teamwork", undefined, true, true), null);
   value.teamwork.coverage = "partial";
   assert.deepEqual(collaborationPill("teamwork", value, false, true), { parts: [], uncertain: true });
 });
