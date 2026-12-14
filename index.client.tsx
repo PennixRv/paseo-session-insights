@@ -48,6 +48,8 @@ export default function contribute(client: PluginClientContext) {
     const compactPair = compact && enabled;
     const accountVisible = compact ? compactPair && showAccount : account?.state !== "disabled";
     if (!hasSession && !enabled && !accountVisible) return null;
+    const dividerStyle = { height: 1, backgroundColor: props.theme.colors.foreground, opacity: 0.26 };
+    const topDivider = <View testID="insights-top-divider" style={dividerStyle} />;
     const sessionVisible = !compact || !accountVisible;
     const switcher = (fromAccount: boolean) => compactPair && <Pressable testID="insights-account-toggle"
       accessibilityRole="button" accessibilityLabel={fromAccount ? "切换到会话指标" : "切换到账号指标"}
@@ -88,19 +90,22 @@ export default function contribute(client: PluginClientContext) {
           {content}
         </View>
       );
-      return <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
-        {panel(accountVisible, false, accountPanel)}
-        {panel(sessionVisible, true, sessionPanel)}
-        {(accountVisible || !hasSession) &&
-          <View style={{ position: "absolute", top: 5, right: 8 }}>{switcher(accountVisible)}</View>}
+      return <View>
+        {topDivider}
+        <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
+          {panel(accountVisible, false, accountPanel)}
+          {panel(sessionVisible, true, sessionPanel)}
+          {(accountVisible || !hasSession) &&
+            <View style={{ position: "absolute", top: 5, right: 8 }}>{switcher(accountVisible)}</View>}
+        </View>
       </View>;
     }
-    return <>
+    return <View>
+      {topDivider}
       {accountPanel}
-      {accountVisible && hasSession && <View testID="insights-panel-divider"
-        style={{ height: 1, backgroundColor: props.theme.colors.foreground, opacity: 0.26 }} />}
+      {accountVisible && hasSession && <View testID="insights-panel-divider" style={dividerStyle} />}
       {sessionPanel}
-    </>;
+    </View>;
   }
 
   const unregisterFooter = pill?.mobile ? null : client.addSidebarFooterItem({

@@ -98,10 +98,10 @@ export function installInsightsPill(
       const description = `${text.title}${previousPerformance ? "（上次读取）" : ""}，${quota}`;
       const graphic = quotaIcon(used);
       if (open) return <ComposerPill icon={graphic} label={text.label} title={description} onPress={open} />;
-      const { foregroundMuted, border } = theme.colors;
+      const { foregroundMuted, border, surface1 } = theme.colors;
       return <View testID="insights-static-pill" accessible accessibilityLabel={description}
         style={{ maxWidth: 160, minHeight: 26, alignItems: "center", flexDirection: "row",
-          gap: 5, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: border }}>
+          gap: 5, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: border, backgroundColor: surface1 }}>
         <View accessible={false} aria-hidden><Icon icon={graphic} size={14} color={foregroundMuted} /></View>
         {text.label !== "" && <Text numberOfLines={1}
           style={{ color: foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], flexShrink: 1 }}>{text.label}</Text>}

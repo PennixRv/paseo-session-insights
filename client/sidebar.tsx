@@ -65,7 +65,7 @@ export function SidebarMetrics({
         {headerAccessory}
         {visible && copySessionId && <Pressable testID="insights-copy-session-id" accessibilityRole="button"
           accessibilityLabel="复制 Codex 会话 ID" onPress={copySessionId}
-          style={{ width: 44, minHeight: 44, alignItems: "flex-end", justifyContent: "center" }}>
+          style={{ width: 44, minHeight: layout.compact ? 44 : 24, alignItems: "flex-end", justifyContent: "center" }}>
           <Icon name="Copy" size={18} color={accent} />
         </Pressable>}
       </View>
