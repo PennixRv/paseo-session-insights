@@ -5,7 +5,7 @@ import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, AppState, Easing, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
-import { collaborationPill, delegationStages, teamworkRowText, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
+import { collaborationPill, delegationStages, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
@@ -248,7 +248,7 @@ export function installCollaboration(
         : view.coverage === "unavailable" ? "暂无法读取状态。"
           : view.coverage === "partial" ? "只读到部分状态。" : "";
     const dVisible = props.historyPage ? dRows.filter(row => history ? dDone(row) : !dDone(row)) : dRows.filter(row => !dDone(row) || selection?.key === dKey(row));
-    const tVisible = tRows.filter(row => Boolean(props.historyPage && history) === tDone(row));
+    const tVisible = teamworkPanelRows(tRows, Boolean(props.historyPage && history));
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
 
     return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>

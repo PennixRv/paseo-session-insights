@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { observeCollaboration } from "../client/collaboration-state.ts";
-import { collaborationPill, teamworkRowText } from "../client/collaboration-presentation.ts";
+import { collaborationPill, teamworkPanelRows, teamworkRowText } from "../client/collaboration-presentation.ts";
 import { createCollaborationReader } from "../server/collaboration.ts";
 import { unavailableCollaboration } from "../shared/collaboration.ts";
 
@@ -73,6 +73,10 @@ test("Teamwork rows display only the name and lifecycle", () => {
   assert.deepEqual(teamworkRowText(row), { title: "组件审查", status: "报告待审" });
   assert.deepEqual(teamworkRowText({ ...row, assignment: null, member: null, state: "settling" }),
     { title: "review", status: "结算中" });
+  const settled = { ...row, state: "settled" } as const;
+  const failed = { ...row, state: "settled_failed" } as const;
+  assert.deepEqual(teamworkPanelRows([row, settled, failed], false), [row]);
+  assert.deepEqual(teamworkPanelRows([row, settled, failed], true), [settled, failed]);
 });
 
 test("remount preserves only exact-binding activity counts until fresh settlement", async () => {

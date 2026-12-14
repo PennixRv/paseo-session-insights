@@ -34,6 +34,10 @@ export function teamworkRowText(row: TeamworkActivityRow) {
   };
 }
 
+export function teamworkPanelRows(rows: readonly TeamworkActivityRow[], history: boolean) {
+  return rows.filter(row => Boolean(teamworkStages[row.state].terminal) === history);
+}
+
 function activeSegments<S extends string>(stages: Record<S, StagePresentation>, counts?: Record<S, number>) {
   if (!counts) return [];
   return (Object.keys(stages) as S[]).flatMap(stage => {
