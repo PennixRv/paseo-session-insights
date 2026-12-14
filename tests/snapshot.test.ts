@@ -33,11 +33,11 @@ test("both surfaces keep the same 16 metrics, units and groups", () => {
   const fixture = snapshotSchema.parse(fixtureSnapshot(100));
   assert.deepEqual(detailGroups.flatMap(group => [...group.ids]), [...metricIds]);
   assert.deepEqual(metricIds.map(id => formatMetric(id, fixture.metrics[id], true)),
-    ["25.90M", "1.34M", "22.53M", "87%", "12", "4.28 USD", "1.2s", "46 tok/s", "3", "1", "12", "2", "2", "1", "0", "1"]);
-  assert.equal(formatMetric("cost", { state: "partial", value: [{ amount: "2.34", currency: "CRED" }] }, true), "2.34 CRED");
+    ["25.90M", "1.34M", "22.53M", "87%", "12", "$4.28", "1.2s", "46 tok/s", "3", "1", "12", "2", "2", "1", "0", "1"]);
+  assert.equal(formatMetric("cost", { state: "partial", value: [{ amount: "2.34", currency: "CRED" }] }, true), "$2.34");
   assert.equal(formatMetric("input", fixture.metrics.input), "25.90M");
   assert.equal(formatMetric("cache", fixture.metrics.cache), "87.00%");
-  assert.equal(formatMetric("cost", fixture.metrics.cost), "4.28 USD");
+  assert.equal(formatMetric("cost", fixture.metrics.cost), "$4.28");
   assert.equal(formatMetric("tps", fixture.metrics.tps), "46 tok/s");
 });
 
@@ -52,18 +52,22 @@ test("account times use one local format and preserve date-only precision", () =
 test("formatter distinguishes missing, tiny values and zero", () => {
   assert.equal(formatMetric("working", { state: "waiting" }, true), "—");
   assert.equal(formatMetric("working", { state: "ready", value: 0 }, true), "0");
-  assert.equal(formatMetric("cost", { state: "ready", value: [{ currency: "USD", amount: "0.00001" }] }, true), "<0.01 USD");
+  assert.equal(formatMetric("cost", { state: "ready", value: [{ currency: "USD", amount: "0.00001" }] }, true), "<$0.01");
+  assert.equal(formatMetric("cost", { state: "ready", value: [{ currency: "CRED", amount: "0.00001" }] }, true), "<$0.01");
+  assert.equal(formatMetric("cost", { state: "ready", value: [{ currency: "CRED", amount: "0" }] }, true), "$0.00");
   const credits = emptySnapshot("waiting");
   credits.metrics.cost = { state: "partial", value: [{ currency: "CRED", amount: "0.5000000014" }] };
   assert.equal(snapshotSchema.safeParse(credits).success, true);
-  assert.equal(formatMetric("cost", credits.metrics.cost, true), "0.50 CRED");
-  assert.equal(formatMetric("cost", credits.metrics.cost), "0.5000000014 CRED");
+  assert.equal(formatMetric("cost", credits.metrics.cost, true), "$0.50");
+  assert.equal(formatMetric("cost", credits.metrics.cost), "$0.5000000014");
+  assert.equal(formatMetric("cost", { state: "ready", value: [{ currency: "CRED", amount: "123456" }] }, true), "$1.2e+5");
   assert.equal(formatMetric("cache", { state: "ready", value: 99.999 }, true), ">99.99%");
   assert.equal(formatMetric("input", { state: "ready", value: 50 }, true), "<0.01M");
   assert.equal(formatMetric("input", { state: "ready", value: 251_070_000 }, true), "251.07M");
   assert.equal(formatMetric("output", { state: "ready", value: 0 }, true), "0.00M");
   assert.equal(formatMetric("cachedInput", { state: "ready", value: 10_000_000_000 }, true), "10000.00M");
   assert.equal(formatMetric("cost", { state: "partial", value: [{ currency: "USD", amount: "1.23" }, { currency: "EUR", amount: "2" }] }, true), "多币种");
+  assert.equal(formatMetric("cost", { state: "partial", value: [{ currency: "USD", amount: "1.23" }, { currency: "EUR", amount: "2" }] }), "$1.23 · 2.00 EUR");
   assert.equal(targetSchema.safeParse({ workspaceId: "w", agentId: "a", threadId: "untrusted" }).success, false);
   const invalid = emptySnapshot("waiting");
   invalid.metrics.cache = { state: "ready", value: 103 };

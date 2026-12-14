@@ -28,11 +28,14 @@ export function formatMetric(id: MetricId, metric: Metric, summary = false): str
   if (Array.isArray(value)) {
     if (summary && value.length > 1) return "多币种";
     return value.map(({ amount, currency }) => {
-      const shown = Number(amount) > 0 && Number(amount) < 0.01
+      let shown = Number(amount) > 0 && Number(amount) < 0.01
         ? summary ? "<0.01" : amount
         : summary ? Number(amount).toFixed(2) : `${amount.split(".")[0]}.${(amount.split(".")[1] ?? "").padEnd(2, "0")}`;
-      if (summary && shown.length > 7 && !shown.startsWith("<")) return `${Number(amount).toExponential(1)}${currency}`;
-      return `${shown} ${currency}`;
+      const abbreviated = summary && shown.length > 7 && !shown.startsWith("<");
+      if (abbreviated) shown = Number(amount).toExponential(1);
+      // CCHP ledger credits are denominated in USD; keep their wire unit unchanged.
+      if (currency === "USD" || currency === "CRED") return shown === "<0.01" ? "<$0.01" : `$${shown}`;
+      return abbreviated ? `${shown}${currency}` : `${shown} ${currency}`;
     }).join(" · ");
   }
   if (id === "input" || id === "output" || id === "cachedInput") {
