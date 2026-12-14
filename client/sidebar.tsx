@@ -1,11 +1,11 @@
 import { useHosts, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
-import { AppState, Pressable, Text, View } from "react-native";
+import { AppState, Pressable, View } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
 import { detailGroups, labels, type MetricId, type SessionMetricId } from "../shared/metrics.ts";
 import type { InsightSession } from "./session.ts";
-import { MetricPair, MetricRow, metricInset } from "./metric-grid.tsx";
+import { MetricDivider, MetricPair, MetricRow, MetricText, metricRows, metricSection } from "./metric-grid.tsx";
 
 const shortLabels = {
   input: "输入", output: "输出", cachedInput: "缓存输入", cache: labels.cache, compactions: "压缩", cost: "已结算",
@@ -39,8 +39,7 @@ export function SidebarMetrics({
   visible?: boolean;
 }) {
   const snapshot = useSessionMetrics(session, host.id, visible);
-  const { accent, border, foreground } = theme.colors;
-  const metricSize = 14;
+  const { accent } = theme.colors;
   const renderMetric = (id: SessionMetricId, short = false) => {
     const reading = snapshot.metrics[id];
     const value = formatMetric(id, reading, true);
@@ -51,11 +50,10 @@ export function SidebarMetrics({
   const sessionRows = [...detailGroups[0].ids, ...detailGroups[1].ids];
 
   return (
-    <View testID="insights-sidebar" style={{ paddingHorizontal: metricInset, paddingVertical: 7, gap: 7 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Text testID="insights-sidebar-title" accessibilityRole="header" numberOfLines={1}
-          accessibilityLabel={snapshot.fixture ? [title, "演示数据"].filter(Boolean).join("，") : undefined}
-          style={{ flex: 1, minWidth: 0, color: foreground, fontSize: 15, fontWeight: "400" }}>{title}</Text>
+    <View testID="insights-sidebar" style={{ gap: metricSection }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: metricRows }}>
+        <MetricText theme={theme} cell single heading testID="insights-sidebar-title" accessibilityRole="header"
+          accessibilityLabel={snapshot.fixture ? [title, "演示数据"].filter(Boolean).join("，") : undefined}>{title}</MetricText>
         {headerAccessory}
         {visible && copySessionId && <Pressable testID="insights-copy-session-id" accessibilityRole="button"
           accessibilityLabel="复制 Codex 会话 ID" onPress={copySessionId}
@@ -63,16 +61,14 @@ export function SidebarMetrics({
           <Icon name="Copy" size={18} color={accent} />
         </Pressable>}
       </View>
-      <View style={{ gap: 4 }}>
+      <View style={{ gap: metricRows }}>
         {sessionRows.filter((_, i) => i % 2 === 0).map((id, i) =>
           <MetricRow key={id}>{renderMetric(id)}{renderMetric(sessionRows[i * 2 + 1])}</MetricRow>)}
       </View>
-      <View testID="insights-workflow-section" style={{
-        borderTopColor: border, borderTopWidth: 1, paddingTop: 8, paddingBottom: 5, gap: 6 }}>
-        <Text accessibilityRole="header" style={{ color: foreground, fontSize: metricSize, fontWeight: "500" }}>
-          Trellis
-        </Text>
-        <MetricRow>{detailGroups[2].ids.map(id => renderMetric(id, true))}</MetricRow>
+      <MetricDivider theme={theme} />
+      <View testID="insights-workflow-section" style={{ gap: metricRows }}>
+        <MetricText theme={theme} heading accessibilityRole="header">Trellis</MetricText>
+        <MetricRow gap={16}>{detailGroups[2].ids.map(id => renderMetric(id, true))}</MetricRow>
       </View>
     </View>
   );

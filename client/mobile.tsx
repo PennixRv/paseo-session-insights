@@ -2,7 +2,6 @@ import { defineTranslations, useAgent, useHosts, useWorkspace, useWorkspaceLayou
 import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
 import { Platform, Text, View } from "react-native";
-import { accountTitle } from "../shared/account.ts";
 import type { Target } from "../shared/metrics.ts";
 import { formatMetric } from "../shared/format.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
@@ -11,7 +10,7 @@ import { sameTarget, type SessionBinding } from "./focus.ts";
 import { pillLabel, quotaIcon } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
-import { metricInset } from "./metric-grid.tsx";
+import { MetricDivider, metricInset, metricSection } from "./metric-grid.tsx";
 
 type Entry = SessionBinding & { session: InsightSession };
 
@@ -42,15 +41,12 @@ export function installInsightsPill(
     if (!entry) return <View style={{ padding: 16 }}>
       <Text style={{ color: props.theme.colors.foregroundMuted }}>当前会话指标不可用</Text>
     </View>;
-    return <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 16, gap: 6 }}>
-      {account?.state !== "disabled" && <View style={{ paddingHorizontal: metricInset, paddingVertical: 8, gap: 7 }}>
-        <Text testID="insights-account-title" accessibilityRole="header"
-          style={{ color: props.theme.colors.foreground, fontSize: 15 }}>{accountTitle(account)}</Text>
-        <AccountMetrics theme={props.theme} reading={account} />
-        {online && online !== "online" && account?.state === "enabled" &&
-          <Text style={{ color: props.theme.colors.foregroundMuted, fontSize: 11 }}>离线 · 上次读数</Text>}
-      </View>}
-      {account?.state !== "disabled" && <View style={{ marginHorizontal: metricInset, height: 1, backgroundColor: props.theme.colors.border }} />}
+    return <ScrollView contentContainerStyle={{ paddingHorizontal: 12 + metricInset, paddingTop: metricSection,
+      paddingBottom: 6, gap: metricSection }}>
+      {account?.state !== "disabled" && <>
+        <AccountMetrics theme={props.theme} reading={account} offline={online !== undefined && online !== "online"} />
+        <MetricDivider theme={props.theme} />
+      </>}
       <SidebarMetrics {...props} title={name} session={entry.session} />
     </ScrollView>;
   }

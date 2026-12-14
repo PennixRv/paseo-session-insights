@@ -10,8 +10,8 @@ import { installInsightsPill } from "./client/mobile.tsx";
 import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
 import { sessionInsightsRpc } from "./shared/metrics.ts";
-import { accountRpc, accountTitle } from "./shared/account.ts";
-import { metricInset } from "./client/metric-grid.tsx";
+import { accountRpc } from "./shared/account.ts";
+import { MetricDivider, metricInset, metricSection } from "./client/metric-grid.tsx";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
@@ -47,7 +47,7 @@ export default function contribute(client: PluginClientContext) {
     const hasSession = !!entry && !!agent && agent.provider === "codex" && agent.status !== "closed" &&
       sameTarget(entry, agent.hostId, { agentId: agent.id, workspaceId: agent.workspaceId });
     const compactPair = compact && enabled;
-    const accountVisible = compact ? compactPair && showAccount : account?.state !== "disabled";
+    const accountVisible = compact ? compactPair && showAccount : enabled;
     if (!hasSession && !enabled && !accountVisible) return null;
     const dividerStyle = { height: 1, backgroundColor: props.theme.colors.foreground, opacity: 0.26 };
     const topDivider = <View testID="insights-top-divider" style={dividerStyle} />;
@@ -58,16 +58,8 @@ export default function contribute(client: PluginClientContext) {
       style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}>
       <Icon name="ArrowLeftRight" size={18} color={props.theme.colors.accent} />
     </Pressable>;
-    const accountPanel = (accountVisible || compactPair) && (
-      <View style={{ paddingHorizontal: metricInset, paddingVertical: 7, gap: 7 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <Text testID="insights-account-title" accessibilityRole="header"
-            style={{ flexShrink: 1, color: props.theme.colors.foreground, fontSize: 15, fontWeight: "400" }}>{accountTitle(account)}</Text>
-          {compactPair && <View style={{ width: 48, height: 48 }} />}
-        </View>
-        <AccountMetrics {...props} reading={account} reserveLayout={compactPair} />
-      </View>
-    );
+    const accountPanel = (accountVisible || compactPair) &&
+      <AccountMetrics {...props} reading={account} reserveLayout={compactPair} headerAccessory={switcher(true)} />;
     const sessionPanel = hasSession ? <SidebarMetrics key={agent.ref.key} {...props} title={workspaceName}
       session={entry.session} visible={sessionVisible}
       copySessionId={props.layout.platform === "web" && entry.runtimeId ? () => {
@@ -77,9 +69,10 @@ export default function contribute(client: PluginClientContext) {
         });
       } : undefined}
       headerAccessory={switcher(false)} />
-      : compactPair && <View style={{ paddingHorizontal: 8, paddingVertical: 5,
+      : compactPair && <View style={{
         flexDirection: "row", minHeight: 58, alignItems: "center", justifyContent: "space-between" }}>
         <Text style={{ color: props.theme.colors.foregroundMuted, fontSize: 14 }}>没有当前会话</Text>
+        {switcher(false)}
       </View>;
     if (compactPair) {
       // Both natural heights contribute to layout. Only the selected panel can be seen or interacted with.
@@ -93,19 +86,21 @@ export default function contribute(client: PluginClientContext) {
       );
       return <View>
         {topDivider}
-        <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
-          {panel(accountVisible, false, accountPanel)}
-          {panel(sessionVisible, true, sessionPanel)}
-          {(accountVisible || !hasSession) &&
-            <View style={{ position: "absolute", top: 5, right: 8 }}>{switcher(accountVisible)}</View>}
+        <View style={{ paddingHorizontal: metricInset, paddingVertical: metricSection }}>
+          <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
+            {panel(accountVisible, false, accountPanel)}
+            {panel(sessionVisible, true, sessionPanel)}
+          </View>
         </View>
       </View>;
     }
     return <View>
       {topDivider}
-      {accountPanel}
-      {accountVisible && hasSession && <View testID="insights-panel-divider" style={[dividerStyle, { marginHorizontal: metricInset }]} />}
-      {sessionPanel}
+      <View style={{ paddingHorizontal: metricInset, paddingTop: metricSection, paddingBottom: 6, gap: metricSection }}>
+        {accountPanel}
+        {accountVisible && hasSession && <MetricDivider theme={props.theme} />}
+        {sessionPanel}
+      </View>
     </View>;
   }
 

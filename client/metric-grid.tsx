@@ -1,22 +1,26 @@
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type TextProps } from "react-native";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 
 type Theme = PluginHostProps["theme"];
-export const metricGutter = 16;
 export const metricInset = 8;
+export const metricColumns = 24;
+export const metricRows = 4;
+export const metricSection = 8;
+export const metricText = { fontSize: 14, lineHeight: 19, fontWeight: "400" } as const;
 
-export function MetricRow({ children, gap = metricGutter }: { children: ReactNode; gap?: number }) {
+export function MetricRow({ children, gap = metricColumns }: { children: ReactNode; gap?: number }) {
   return <View style={{ flexDirection: "row", alignItems: "baseline", gap }}>{children}</View>;
 }
 
-export function MetricText({ theme, children, numeric = false, heading = false, single = false, cell = false }: {
+export function MetricText({ theme, children, numeric = false, heading = false, single = false, cell = false, ...props }: {
   theme: Theme; children: ReactNode; numeric?: boolean; heading?: boolean; single?: boolean; cell?: boolean;
-}) {
-  return <Text numberOfLines={single ? 1 : undefined}
+} & Pick<TextProps, "testID" | "accessibilityRole" | "accessibilityLabel">) {
+  return <Text {...props} numberOfLines={single ? 1 : undefined}
     style={{
+      ...metricText,
       color: numeric || heading ? theme.colors.foreground : theme.colors.foregroundMuted,
-      fontSize: 14, fontWeight: heading ? "500" : "400",
+      fontWeight: heading ? "500" : "400",
       ...(numeric ? { textAlign: "right", fontVariant: ["tabular-nums"] } : {}),
       ...(cell ? { flex: 1, minWidth: 0 } : {}),
     }}>{children}</Text>;
@@ -33,4 +37,8 @@ export function MetricPair({ theme, label, value, description = `${label}，${va
       <MetricText theme={theme} numeric>{value}</MetricText>
     </View>
   </View>;
+}
+
+export function MetricDivider({ theme }: { theme: Theme }) {
+  return <View style={{ height: 1, backgroundColor: theme.colors.border }} />;
 }
