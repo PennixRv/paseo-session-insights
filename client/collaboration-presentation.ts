@@ -19,6 +19,7 @@ export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentat
   needs_reconciliation: { label: "需恢复", mark: "blocked" },
   running: { label: "执行中", mark: "running" },
   awaiting_review: { label: "报告待审", mark: "review" },
+  settling: { label: "结算中", mark: "reconciling" },
   queued: { label: "排队", mark: "pending" },
   idle: { label: "空闲", mark: "idle" },
   settled: { label: "已结算", mark: "done", terminal: true },
@@ -40,8 +41,7 @@ export function collaborationPill(kind: CollaborationKind, value: Collaboration 
   const parts = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
-  // Delegation counts come from the returned window; unseen attempts are not known to be terminal.
-  const uncertain = !online || stale || view?.coverage !== "complete" ||
-    (kind === "delegation" && view.more);
+  // Both producers include the active inventory before limiting the history shown in the panel.
+  const uncertain = !online || stale || view?.coverage !== "complete";
   return parts.length || uncertain ? { parts, uncertain } : null;
 }

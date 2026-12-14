@@ -265,9 +265,10 @@ export function installCollaboration(
             style={{ minHeight: 48, padding: 8, flexDirection: "row", alignItems: "center", gap: 9 }}>
             <StatusMark mark={teamworkStages[row.state].mark} colors={colors} />
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text numberOfLines={2} style={titleStyle}>{row.assignment ?? row.member ?? row.channel}</Text>
+              <Text numberOfLines={2} style={titleStyle}>{row.assignment ?? row.member ?? row.batch ?? row.channel}</Text>
               <Text style={messageStyle}>
-                {[row.channel, row.batch, row.assignment ? row.member : null, teamworkStages[row.state].label].filter(Boolean).join(" · ")}
+                {[row.channel, row.assignment || row.member ? row.batch : null,
+                  row.assignment ? row.member : null, teamworkStages[row.state].label].filter(Boolean).join(" · ")}
               </Text>
             </View>
           </View>)}

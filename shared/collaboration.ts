@@ -6,7 +6,7 @@ import { targetSchema } from "./metrics.ts";
 const id = z.string().min(1).max(128);
 const stamp = z.number().int().nonnegative();
 const coverage = z.enum(["complete", "partial", "unavailable"]);
-export const teamworkStates = ["queued", "running", "idle", "awaiting_review",
+export const teamworkStates = ["queued", "running", "idle", "awaiting_review", "settling",
   "needs_reconciliation", "settled", "settled_failed"] as const;
 export const delegationStates = ["preparing", "pending", "running", "blocked", "candidate",
   "reconciling", "integrated", "retained"] as const;
@@ -14,7 +14,7 @@ const teamworkCounts = z.record(z.enum(teamworkStates), stamp);
 const delegationCounts = z.record(z.enum(delegationStates), stamp);
 const binding = z.string().regex(/^(?:sha256:)?[a-f0-9]{64}$/);
 export const teamworkSource = z.object({
-  version: z.literal(1), owner: id, observedAt: stamp, coverage: z.enum(["complete", "partial"]),
+  version: z.literal(2), owner: id, observedAt: stamp, coverage: z.enum(["complete", "partial"]),
   counts: teamworkCounts, more: z.boolean(),
   rows: z.array(z.object({
     scope: z.enum(["project", "global"]), project: z.string().min(1).max(512), channel: id,
@@ -59,7 +59,7 @@ export function unavailableCollaboration(thread: string | null, observedAt = Dat
     version: 1, thread,
     delegation: { coverage: "unavailable", observedAt, controller: null, counts: emptyDelegationCounts(), rows: [], more: false },
     teamwork: { coverage: "unavailable", observedAt, more: false, rows: [], counts: {
-      queued: 0, running: 0, idle: 0, awaiting_review: 0, needs_reconciliation: 0, settled: 0, settled_failed: 0,
+      queued: 0, running: 0, idle: 0, awaiting_review: 0, settling: 0, needs_reconciliation: 0, settled: 0, settled_failed: 0,
     } },
   };
 }

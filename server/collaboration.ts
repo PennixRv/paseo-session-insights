@@ -78,7 +78,7 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
       const [delegated, team] = await Promise.allSettled([
         run(["task", "delegation", "--thread", initial.thread, "--server-id", initial.serverId, "--activity"],
           initial.root, 4_000).then(value => delegation(value, initial, paseo.agents)),
-        run(["teamwork", "activity", "--owner-session", initial.thread], initial.root, 4_000).then(value => {
+        run(["teamwork", "activity", "--owner-session", initial.thread, "--view-version", "2"], initial.root, 4_000).then(value => {
           const { version: _version, owner, ...projected } = teamworkSource.parse(value);
           if (owner !== initial.thread) throw new Error("Teamwork ownership differs");
           return projected;

@@ -28,21 +28,24 @@ test("terminal states never keep either activity pill on the rail; a new run res
   value.teamwork.counts.needs_reconciliation = 1;
   value.teamwork.counts.queued = 1;
   value.teamwork.counts.awaiting_review = 2;
+  value.teamwork.counts.settling = 1;
   value.teamwork.counts.idle = 3;
   assert.deepEqual(collaborationPill("delegation", value, false, true)?.parts.map(({ mark, count }) => [mark, count]),
     [["running", 2], ["reconciling", 1], ["pending", 1], ["preparing", 1]]);
   assert.deepEqual(collaborationPill("teamwork", value, false, true)?.parts.map(({ mark, count }) => [mark, count]),
-    [["blocked", 1], ["review", 2], ["pending", 1], ["idle", 3]]);
+    [["blocked", 1], ["review", 2], ["reconciling", 1], ["pending", 1], ["idle", 3]]);
 });
 
-test("cannot infer settlement from partial data or a truncated delegation window", () => {
+test("truncated history stays off the rail, but an incomplete observation stays visible", () => {
   const value = unavailableCollaboration(start.thread);
   value.delegation.coverage = value.teamwork.coverage = "complete";
   value.delegation.more = value.teamwork.more = true;
   value.teamwork.counts.settled = 128;
-  assert.deepEqual(collaborationPill("delegation", value, false, true), { parts: [], uncertain: true });
+  assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
   assert.equal(collaborationPill("teamwork", undefined, true, true), null);
+  value.delegation.coverage = "partial";
+  assert.deepEqual(collaborationPill("delegation", value, false, true), { parts: [], uncertain: true });
   value.teamwork.coverage = "partial";
   assert.deepEqual(collaborationPill("teamwork", value, false, true), { parts: [], uncertain: true });
 });
