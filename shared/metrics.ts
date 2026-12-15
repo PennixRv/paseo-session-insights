@@ -73,13 +73,16 @@ const snapshotFields = {
   fixture: z.boolean(),
 };
 const legacySnapshotSchema = z.object(snapshotFields).superRefine(validateMetrics);
-const activeTaskTitle = z.string().min(1).max(512).nullable().optional();
-export const snapshotSchema = z.object({ ...snapshotFields, activeTaskTitle }).superRefine(validateMetrics);
+const activeTaskFields = {
+  activeTaskTitle: z.string().min(1).max(512).nullable().optional(),
+  activeTaskDirectory: z.string().min(1).nullable().optional(),
+};
+export const snapshotSchema = z.object({ ...snapshotFields, ...activeTaskFields }).superRefine(validateMetrics);
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export const sessionSnapshotSchema = z.object({
   metrics: z.record(z.enum(sessionMetricIds), metric),
   fixture: z.boolean(),
-  activeTaskTitle,
+  ...activeTaskFields,
 }).superRefine(validateMetrics);
 export type SessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
 export const targetSchema = z.object({
@@ -96,7 +99,8 @@ export const sessionInsightsRpc = defineRpc({
 export function sessionSnapshot(snapshot: Snapshot): SessionSnapshot {
   const metrics = Object.fromEntries(sessionMetricIds.map(id => [id, snapshot.metrics[id]])) as SessionSnapshot["metrics"];
   return { metrics, fixture: snapshot.fixture,
-    ...(snapshot.activeTaskTitle !== undefined && { activeTaskTitle: snapshot.activeTaskTitle }) };
+    ...(snapshot.activeTaskTitle !== undefined && { activeTaskTitle: snapshot.activeTaskTitle }),
+    ...(snapshot.activeTaskDirectory !== undefined && { activeTaskDirectory: snapshot.activeTaskDirectory }) };
 }
 
 export function emptySnapshot(state: Unavailable): Snapshot {

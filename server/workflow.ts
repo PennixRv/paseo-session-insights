@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { detailGroups, type Metric, type MetricId } from "../shared/metrics.ts";
 
@@ -11,7 +11,7 @@ const counts = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const progress = z.object({ planning: counts, in_progress: counts, completed: counts, cancelled: counts.optional(), partial: z.boolean().optional() });
 const currentTask = z.object({
   current_task: z.object({
-    title: z.string().nullable(), id: z.string().nullable(), status: z.string(),
+    dir: z.string().min(1), title: z.string().nullable(), id: z.string().nullable(), status: z.string(),
   }).nullable(),
   stale: z.boolean(),
   error: z.unknown().optional(),
@@ -41,7 +41,7 @@ export function runTrellis(args: string[], cwd: string, timeout: number, signal:
   });
 }
 
-export async function readCurrentTask(cwd: string, threadId: string, signal: AbortSignal): Promise<string | null | undefined> {
+export async function readCurrentTask(cwd: string, threadId: string, signal: AbortSignal) {
   if (!isAbsolute(cwd)) return undefined;
   try {
     if (!(await stat(join(cwd, ".trellis", "tasks"))).isDirectory()) return undefined;
@@ -62,8 +62,13 @@ export async function readCurrentTask(cwd: string, threadId: string, signal: Abo
     });
     if (result.stale || result.error) return undefined;
     const task = result.current_task;
-    if (!task || !["planning", "in_progress"].includes(task.status)) return null;
-    return (task.title?.trim() || task.id?.trim())?.replace(/\s+/g, " ").slice(0, 512);
+    if (!task || !["planning", "in_progress"].includes(task.status)) {
+      return { activeTaskTitle: null, activeTaskDirectory: null };
+    }
+    return {
+      activeTaskTitle: (task.title?.trim() || task.id?.trim())?.replace(/\s+/g, " ").slice(0, 512),
+      activeTaskDirectory: basename(task.dir),
+    };
   } catch { return undefined; }
 }
 

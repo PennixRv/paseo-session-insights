@@ -40,8 +40,11 @@ test("both surfaces keep the same 16 metrics, units and groups", () => {
   assert.equal(formatMetric("cost", fixture.metrics.cost), "$4.28");
   assert.equal(formatMetric("tps", fixture.metrics.tps), "46 tok/s");
   assert.equal(sessionSnapshot(fixture).activeTaskTitle, "示例：整理项目任务");
+  assert.equal(sessionSnapshot(fixture).activeTaskDirectory, "12-14-organize-project-tasks");
   assert.equal(sessionSnapshot({ ...fixture, activeTaskTitle: null }).activeTaskTitle, null);
+  assert.equal(sessionSnapshot({ ...fixture, activeTaskDirectory: null }).activeTaskDirectory, null);
   assert.ok(!("activeTaskTitle" in sessionSnapshot(emptySnapshot("loading"))));
+  assert.ok(!("activeTaskDirectory" in sessionSnapshot(emptySnapshot("loading"))));
 });
 
 test("account times use Shanghai dates across midnight and preserve date-only precision", () => {

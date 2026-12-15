@@ -6,6 +6,7 @@ export function fixtureSnapshot(observedAt: number): Snapshot {
   return {
     fixture: true,
     activeTaskTitle: "示例：整理项目任务",
+    activeTaskDirectory: "12-14-organize-project-tasks",
     metrics: Object.fromEntries(metricIds.map((id, index) => [id, {
       state: "ready", value: values[index], source: "fixture", observedAt,
       ...(id === "ttft" || id === "tps" ? { sampleAt: observedAt, basis: "合成样例" } : {}),

@@ -87,7 +87,7 @@ export function SidebarMetrics({
           </MetricText>
         </MetricRow>
         <MetricText theme={theme} single testID="insights-current-task">
-          {`当前任务: ${snapshot.activeTaskTitle ?? (snapshot.activeTaskTitle === null ? "无" : "—")}`}
+          {`当前任务: ${snapshot.activeTaskDirectory ?? (snapshot.activeTaskDirectory === null ? "无" : "—")}`}
         </MetricText>
       </View>
     </View>
