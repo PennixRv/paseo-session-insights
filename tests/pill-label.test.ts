@@ -18,6 +18,22 @@ test("the mobile pill shows only latency and speed in order with accessible labe
   assert.equal(pillLabel(snapshot.metrics).ttft, undefined);
 });
 
+test("fixed reading slots retain the usual precision and abbreviate only exceptional values", () => {
+  for (const [ms, rate, ttft, tps] of [
+    [6700, 7.94, "6.7s", "7.94tps"],
+    [12800, 103.4, "12.8s", "103tps"],
+    [999, 0.0999, "999ms", "0.1tps"],
+    [999.8, 0.005, "1s", "<.01tps"],
+    [998900, 999.9, "999s", "1ktps"],
+    [1200100, 99900, "≥1ks", "≥1ktps"],
+  ] as const) {
+    const label = pillLabel({ ttft: { state: "ready", value: ms }, tps: { state: "ready", value: rate } });
+    assert.deepEqual([label.ttft, label.tps], [ttft, tps]);
+  }
+  assert.match(pillLabel({ ttft: { state: "ready", value: 1200100 }, tps: { state: "ready", value: 99900 } }).title,
+    /1200\.1s，流式输出速率 99900 tok\/s$/);
+});
+
 test("quota icon distinguishes unavailable, empty, partial and full", () => {
   for (const [percent, circles] of [[undefined, 1], [0, 1], [42.37, 2], [100, 2]] as const) {
     const icon = quotaIcon(percent);

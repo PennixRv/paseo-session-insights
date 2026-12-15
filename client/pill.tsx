@@ -76,7 +76,7 @@ export function Capsule({ item, label, testID, children, content, restore, onPre
 
   const body = <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
     onLayout={event => sizing.measure(event.nativeEvent.layout.width)}
-    style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 4 }}>
+    style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 3 }}>
     {children}
   </View>;
   const chrome = [pillBody(item.theme), { width: sizing.width || undefined, justifyContent: "center" as const }];

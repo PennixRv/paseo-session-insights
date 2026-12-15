@@ -4,13 +4,13 @@ import { AccessibilityInfo, Animated, AppState, Platform, Text, View, type TextS
 
 type Theme = PluginHostProps["theme"];
 export const pillIconSize = 16;
-export const pillInset = 6;
+export const pillInset = 4;
 const pillBorder = 1;
 export const pillInlineChrome = 2 * (pillInset + pillBorder);
 
 export function pillBody({ colors }: Theme) {
   return {
-    minHeight: 32, paddingHorizontal: pillInset, paddingVertical: 3, borderRadius: 14, flexShrink: 0,
+    minHeight: 32, paddingHorizontal: pillInset, paddingVertical: 3, borderRadius: 15, flexShrink: 0,
     borderWidth: pillBorder, borderColor: colors.border, backgroundColor: colors.surface1,
     flexDirection: "row", alignItems: "center",
   } as const;
@@ -38,10 +38,10 @@ export function PillReadings({ theme, ttft, tps, prompt = false }: {
 }) {
   const showPrompt = prompt && ttft === undefined && tps === undefined;
   const text = pillLabelStyle(theme);
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-    <PillValue theme={theme} testID="pill-ttft" value={showPrompt ? "" : ttft ?? "—"} reserve={["1000ms", "999.9s"]} align="right" />
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+    <PillValue theme={theme} testID="pill-ttft" value={showPrompt ? "" : ttft ?? "—"} reserve={["999ms", "99.9s", "≥1ks"]} align="right" />
     <Text testID="pill-divider" style={[text, showPrompt && { opacity: 0 }]}>|</Text>
-    <PillValue theme={theme} testID="pill-tps" value={showPrompt ? "" : tps ?? "—"} reserve={["<0.01tps", "99900tps"]} />
+    <PillValue theme={theme} testID="pill-tps" value={showPrompt ? "" : tps ?? "—"} reserve={["99.9tps", "<.01tps", "≥1ktps"]} />
     {showPrompt && <Text style={[text, { position: "absolute", left: 0 }]}>指标</Text>}
   </View>;
 }

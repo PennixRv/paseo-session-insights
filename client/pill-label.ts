@@ -1,6 +1,23 @@
 import { formatMetric } from "../shared/format.ts";
 import { labels, type Metric } from "../shared/metrics.ts";
 
+function compactReading(id: "ttft" | "tps", value: string) {
+  if (id === "ttft") {
+    if (value === "1000ms") return "1s";
+    const seconds = value.endsWith("ms") ? 0 : Number(value.slice(0, -1));
+    if (seconds > 1000) return "≥1ks";
+    if (seconds >= 999.5) return "1ks";
+    if (seconds >= 100) return `${Math.round(seconds)}s`;
+    return value;
+  }
+  const rate = value.replace(/ tok\/s$/, "");
+  if (rate === "<0.01") return "<.01tps";
+  const speed = Number(rate);
+  if (speed < 1) return `${Number(speed.toFixed(2))}tps`;
+  if (speed > 1000) return "≥1ktps";
+  return rate === "1000" ? "1ktps" : `${rate}tps`;
+}
+
 export function pillLabel(performance?: { ttft?: Metric; tps?: Metric }) {
   const readings: { ttft?: string; tps?: string } = {};
   const descriptions = ["会话指标"];
@@ -8,7 +25,7 @@ export function pillLabel(performance?: { ttft?: Metric; tps?: Metric }) {
     const reading = performance?.[id];
     if (reading?.state !== "ready" && reading?.state !== "partial") continue;
     const value = formatMetric(id, reading, true);
-    readings[id] = id === "tps" ? value.replace(/ tok\/s$/, "tps") : value;
+    readings[id] = compactReading(id, value);
     descriptions.push(`${labels[id]} ${value}`);
   }
   return {
