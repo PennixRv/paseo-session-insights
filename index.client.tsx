@@ -17,7 +17,7 @@ export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
   const entries = new Map<string, SessionBinding & { session: InsightSession }>();
   let directoryReady = false;
-  const getEntry = (id: string) => directoryReady ? entries.get(id) : undefined;
+  const getEntry = (id: string) => entries.get(id);
   function focusedEntry(serverId: string) {
     const id = findFocusedAgent(client.composers, entries.keys());
     const entry = id === null ? undefined : getEntry(id);
@@ -32,7 +32,7 @@ export default function contribute(client: PluginClientContext) {
   };
   const notify = () => { for (const listener of listeners) listener(); };
   const pill = installInsightsPill(client, accountView, getEntry, subscribe);
-  const collaboration = installCollaboration(client, id => entries.get(id), subscribe);
+  const collaboration = installCollaboration(client, getEntry, subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
     const { narrow, onLayout } = useMetricGrid(props.theme);
@@ -45,7 +45,7 @@ export default function contribute(client: PluginClientContext) {
     const entry = useSyncExternalStore(subscribe, () => focused ? focusedEntry(props.host.id) : undefined);
     const agent = useAgent(entry?.agentId ?? "");
     const workspaceName = useWorkspace(agent?.workspace ?? "", workspace => workspace.title?.trim() || workspace.name);
-    const hasSession = !!entry && !!agent && agent.provider === "codex" && agent.status !== "closed" &&
+    const hasSession = !!entry && !!agent && agent.provider === "codex" &&
       sameTarget(entry, agent.hostId, { agentId: agent.id, workspaceId: agent.workspaceId });
     const compactPair = compact && enabled;
     const accountVisible = compact ? compactPair && showAccount : enabled;
@@ -120,11 +120,15 @@ export default function contribute(client: PluginClientContext) {
     archivedAt?: string | null; runtimeInfo?: { sessionId?: string | null } | null;
   }) => {
     if (lifetime.signal.aborted) return;
-    if (agent.provider !== "codex" || !agent.workspaceId || agent.archivedAt || agent.status === "closed") {
+    if (agent.provider !== "codex" || !agent.workspaceId || agent.archivedAt) {
       remove(agent.id);
       return;
     }
     const runtimeId = agent.runtimeInfo?.sessionId ?? null;
+    if (agent.status === "closed" && !runtimeId) {
+      remove(agent.id);
+      return;
+    }
     const serverId = client.paseo.agents.ref(agent.id).address.serverId;
     if (!serverId) {
       remove(agent.id);
@@ -137,9 +141,10 @@ export default function contribute(client: PluginClientContext) {
       if (existing.runtimeId !== runtimeId) {
         const bindingEntry = { ...existing, runtimeId };
         entries.set(agent.id, bindingEntry);
-        collaboration.set(bindingEntry);
         existing.session.invalidate(binding);
       }
+      if (agent.status === "closed") collaboration.remove(agent.id);
+      else collaboration.set(entries.get(agent.id) ?? existing);
       if (!directoryReady) existing.session.setConnected(true);
       existing.session.setRunning(running);
       return;
@@ -151,7 +156,7 @@ export default function contribute(client: PluginClientContext) {
     const entry = { ...target, serverId, session, runtimeId };
     entries.set(agent.id, entry);
     pill?.add?.(target);
-    collaboration.set(entry);
+    if (agent.status !== "closed") collaboration.set(entry);
   };
 
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -162,9 +167,8 @@ export default function contribute(client: PluginClientContext) {
     stopDirectory?.();
     stopDirectory = undefined;
     directoryReady = false;
-    for (const { session, serverId, workspaceId, agentId, runtimeId } of entries.values()) {
+    for (const { session } of entries.values()) {
       session.setConnected(false);
-      session.invalidate(runtimeId ? JSON.stringify([serverId, workspaceId, agentId, runtimeId]) : undefined);
     }
     notify();
     retry = setTimeout(() => {

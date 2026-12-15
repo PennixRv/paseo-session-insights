@@ -29,7 +29,7 @@ export const delegationStages: Record<DelegationActivityRow["stage"], StagePrese
 };
 
 export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentation> = {
-  needs_reconciliation: { label: "需恢复", mark: "blocked" },
+  needs_reconciliation: { label: "待核销", mark: "blocked" },
   awaiting_review: { label: "报告待审", mark: "review" },
   running: { label: "执行中", mark: "running" },
   settling: { label: "结算中", mark: "reconciling" },
@@ -39,10 +39,16 @@ export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentat
   settled_failed: { label: "结算失败", mark: "failed", terminal: true },
 };
 
-export function teamworkRowText(row: TeamworkActivityRow) {
+export function teamworkRowText(row: TeamworkActivityRow, neighbors: readonly TeamworkActivityRow[] = []) {
+  const titleOf = (value: TeamworkActivityRow) => value.assignment ?? value.member ?? value.batch ?? value.channel;
+  const title = titleOf(row);
+  const duplicate = neighbors.filter(other => titleOf(other) === title).length > 1;
+  const report = row.report === "missing" ? "未交报告" : row.report === "invalid" ? "报告不合格" : undefined;
+  const reason = row.failure === "policy" ? "提供方拒绝" : row.failure === "rate_limit" ? "提供方限流"
+    : row.failure === "unavailable" ? "提供方暂不可用" : row.failure === "permission" ? "权限受限" : undefined;
   return {
-    title: row.assignment ?? row.member ?? row.batch ?? row.channel,
-    status: teamworkStages[row.state].label,
+    title: duplicate ? `${title} · ${row.batch ?? row.channel}` : title,
+    status: [teamworkStages[row.state].label, report, reason].filter(Boolean).join(" · "),
   };
 }
 
@@ -61,13 +67,12 @@ function activeSegments<S extends string>(stages: Record<S, StagePresentation>, 
 
 export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean, refreshing = false) {
   const view = value?.[kind];
-  if (!view) return !online || stale ? { parts: [], uncertain: true } : null;
+  if (!view) return { parts: [], uncertain: true };
   const parts = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
   // Both producers include the active inventory before limiting the history shown in the panel.
   const uncertain = view.coverage !== "complete";
-  if (!parts.length && !uncertain) return null;
-  if (!online || (stale && !refreshing)) return { parts: [], uncertain: true };
-  return { parts, uncertain: uncertain || refreshing };
+  if (!parts.length && !uncertain && !stale && online && !refreshing) return null;
+  return { parts, uncertain: uncertain || stale || !online || refreshing };
 }

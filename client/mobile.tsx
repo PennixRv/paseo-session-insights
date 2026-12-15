@@ -29,7 +29,7 @@ export function installInsightsPill(
     const name = useWorkspace(agent?.workspace ?? "", workspace => workspace.title?.trim() || workspace.name);
     const codex = agent?.provider === "codex" && agent.hostId === host.id && agent.workspaceId === workspaceId;
     return {
-      entry: codex && agent.status !== "closed" && entry && sameTarget(entry, host.id, { agentId, workspaceId }) ? entry : undefined,
+      entry: codex && entry && sameTarget(entry, host.id, { agentId, workspaceId }) ? entry : undefined,
       codex,
       name,
     };
@@ -79,9 +79,11 @@ export function installInsightsPill(
       item: PluginComposerPillItemProps; session: InsightSession; content: (frame: PluginPopoverProps) => React.ReactNode;
     }) {
       const { host, agentId, workspaceId, theme } = item;
-      const refresh = useWorkspaceLayout(workspaceId, state => mobile || state.tabs.some(tab =>
-        tab.panelId === "paseo/agent" && tab.params.agentId === agentId &&
-        (state.focusedTabId === tab.id || state.panes.some(pane => pane.activeTabId === tab.id))));
+      const refresh = useWorkspaceLayout(workspaceId, state => {
+        const tabs = state.tabs.filter(tab => tab.panelId === "paseo/agent" && tab.params.agentId === agentId);
+        return mobile || !tabs.length || tabs.some(tab =>
+          state.focusedTabId === tab.id || state.panes.some(pane => pane.activeTabId === tab.id));
+      });
       const snapshot = useSessionMetrics(session, host.id, refresh);
       const online = useHosts().find(({ serverId }) => serverId === host.id)?.status;
       const connected = online === undefined || online === "online";
@@ -92,7 +94,6 @@ export function installInsightsPill(
       const hasReading = text.ttft !== undefined || text.tps !== undefined;
       const waiting = (snapshot.metrics.ttft.state === "loading" && !hasReading) ||
         (connected && (account === undefined || account.state === "available"));
-      if (!mobile && (waiting || (!hasReading && used === undefined))) return null;
       const previousQuota = !connected || account?.state !== "enabled" || account.quota.state === "stale";
       const quota = used !== undefined ?
         `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";

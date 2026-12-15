@@ -49,6 +49,11 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
             observed.labels["trellis.child"] !== candidate.childId ||
             observed.labels["trellis.attempt"] !== candidate.attempt) continue;
         candidate.archived = Boolean(observed.archivedAt);
+        if (observed.status === "closed" && (candidate.stage === "running" || candidate.stage === "preparing" || candidate.stage === "pending")) {
+          counts[candidate.stage]--;
+          candidate.stage = "reconciling";
+          counts.reconciling++;
+        }
         if (!candidate.archived) candidate.conversation = {
           agentId, workspaceId, closed: observed.status === "closed",
         };
@@ -64,10 +69,10 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
 export function createCollaborationReader(resolve: Resolve, run: Run, signal: AbortSignal) {
   const active = new WeakMap<Paseo, Map<string, Promise<Collaboration>>>();
   let readers = 0;
-  return async (paseo: Paseo, target: Target): Promise<Collaboration> => {
+  return async (paseo: Paseo, target: Target, kind?: "delegation" | "teamwork"): Promise<Collaboration> => {
     let byTarget = active.get(paseo);
     if (!byTarget) { byTarget = new Map(); active.set(paseo, byTarget); }
-    const key = JSON.stringify([target.workspaceId, target.agentId]);
+    const key = JSON.stringify([target.workspaceId, target.agentId, kind]);
     const existing = byTarget.get(key);
     if (existing) return existing;
     if (signal.aborted || readers >= 8) return unavailableCollaboration(null);
@@ -78,15 +83,15 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
       const readDelegation = () => run(["task", "delegation", "--thread", initial.thread, "--server-id", initial.serverId, "--activity"],
         initial.root, 4_000);
       const [delegated, team] = await Promise.allSettled([
-        readDelegation().then(value => delegation(value, initial, paseo.agents)),
-        run(["teamwork", "activity", "--owner-session", initial.thread, "--view-version", "2"], initial.root, 4_000).then(value => {
+        kind === "teamwork" ? undefined : readDelegation().then(value => delegation(value, initial, paseo.agents)),
+        kind === "delegation" ? undefined : run(["teamwork", "activity", "--owner-session", initial.thread, "--view-version", "2"], initial.root, 4_000).then(value => {
           const { version: _version, owner, ...projected } = teamworkSource.parse(value);
           if (owner !== initial.thread) throw new Error("Teamwork ownership differs");
           return projected;
         }),
       ]);
       const result = unavailableCollaboration(initial.thread);
-      if (delegated.status === "fulfilled") {
+      if (delegated.status === "fulfilled" && delegated.value) {
         if (!delegated.value.rows.some(row => row.conversation)) result.delegation = delegated.value;
         else {
           // The same Codex thread can select a different Trellis task while the sources are in flight.
@@ -105,7 +110,7 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
           }
         }
       }
-      if (team.status === "fulfilled") result.teamwork = team.value;
+      if (team.status === "fulfilled" && team.value) result.teamwork = team.value;
       const final = await resolve(paseo, target);
       if (signal.aborted || binding(final) !== binding(initial)) return unavailableCollaboration(null);
       return collaborationOutput.parse(result);

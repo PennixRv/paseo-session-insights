@@ -2,6 +2,7 @@ import type { PluginComposerPillItemProps, PluginPopoverProps } from "@getpaseo/
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { pillBody, pillIconSize, pillLabelStyle } from "./pill-style.tsx";
+import { placePillPanel } from "./pill-placement.ts";
 
 type Props = PluginComposerPillItemProps;
 type Anchor = { x: number; y: number; width: number; height: number };
@@ -9,10 +10,11 @@ type Content = (frame: PluginPopoverProps) => ReactNode;
 type Part = { icon?: ReactNode; text?: string; measureAs?: string };
 const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 3 } as const;
 
-export function Capsule({ item, label, testID, parts, content, restore, onPress }: {
+export function Capsule({ item, label, testID, parts, content, restore, onPress, anchoredOnCompact }: {
   item: Props; label: string; testID: string; parts: readonly Part[]; content?: Content;
   restore?: (open: () => void) => ReactNode;
   onPress?: () => void;
+  anchoredOnCompact?: boolean;
 }) {
   const button = useRef<View>(null);
   const opened = useRef(false);
@@ -29,7 +31,7 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress 
 
   function open() {
     if (!content) return;
-    if (item.layout.compact) {
+    if (item.layout.compact && !anchoredOnCompact) {
       item.openPopover(frame => <>{content(frame)}</>);
       return;
     }
@@ -68,7 +70,7 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress 
     {restore?.(open)}
     <Pressable ref={button} collapsable={false} testID={testID} accessibilityRole="button"
       hitSlop={item.layout.compact ? { top: 2, bottom: 2 } : undefined}
-      accessibilityLabel={label} accessibilityState={item.layout.compact ? undefined : { expanded: !!anchor }}
+      accessibilityLabel={label} accessibilityState={item.layout.compact && !anchoredOnCompact ? undefined : { expanded: !!anchor }}
       onPress={() => { onPress?.(); open(); }} onHoverIn={() => setActive(true)} onHoverOut={() => setActive(false)}
       onFocus={() => setActive(true)} onBlur={() => setActive(false)}
       style={({ pressed }) => [chrome,
@@ -85,12 +87,9 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children }: {
   anchor: Anchor; theme: Props["theme"]; onClose(): void; testID: string; children: ReactNode;
 }) {
   const opacity = useRef(new Animated.Value(1)).current;
-  const { width, height } = useWindowDimensions();
-  const panelWidth = Math.min(320, width - 16);
-  const center = anchor.x + anchor.width / 2;
-  const left = Math.max(8, Math.min(center - panelWidth / 2, width - panelWidth - 8));
-  const above = anchor.y >= Math.min(180, height - anchor.y - anchor.height);
-  const maxHeight = Math.max(0, Math.min(440, above ? anchor.y - 16 : height - anchor.y - anchor.height - 16));
+  const surface = useRef<View>(null);
+  const [frame, setFrame] = useState<Anchor>();
+  const placement = frame && placePillPanel({ ...anchor, x: anchor.x - frame.x, y: anchor.y - frame.y }, frame.width, frame.height);
   useEffect(() => {
     let mounted = true;
     const fade = Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: true, isInteraction: false });
@@ -100,16 +99,19 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children }: {
     return () => { mounted = false; fade.stop(); };
   }, [opacity]);
   return <Modal transparent visible animationType="none" onRequestClose={onClose}>
-    <View style={{ flex: 1 }}>
+    <View ref={surface} collapsable={false} style={{ flex: 1 }} onLayout={() => {
+      surface.current?.measureInWindow((x, y, width, height) => {
+        if (width > 0 && height > 0) setFrame({ x, y, width, height });
+      });
+    }}>
       <Pressable onPress={onClose} accessible={false} importantForAccessibility="no"
         style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} />
-      <Animated.View testID={testID} accessibilityViewIsModal
-        style={{ position: "absolute", left, width: panelWidth, maxHeight, opacity,
-          ...(above ? { bottom: height - anchor.y + 8 } : { top: anchor.y + anchor.height + 8 }),
+      {placement && <Animated.View testID={testID} accessibilityViewIsModal
+        style={{ position: "absolute", ...placement, opacity,
           backgroundColor: theme.colors.surface1, borderColor: theme.colors.border,
           borderWidth: 1, borderRadius: 10, overflow: "hidden" }}>
         {children}
-      </Animated.View>
+      </Animated.View>}
     </View>
   </Modal>;
 }

@@ -21,7 +21,7 @@ test("terminal states never keep either activity pill on the rail; a new run res
   value.teamwork.counts.settled_failed = 1;
   assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
-  assert.equal(collaborationPill("teamwork", value, false, false), null);
+  assert.deepEqual(collaborationPill("teamwork", value, false, false), { parts: [], uncertain: true });
   value.delegation.counts.running = 2;
   value.delegation.counts.reconciling = 1;
   value.delegation.counts.pending = 1;
@@ -46,7 +46,7 @@ test("truncated history stays off the rail, but an incomplete observation stays 
   value.teamwork.counts.settled = 128;
   assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
-  assert.equal(collaborationPill("teamwork", undefined, false, true), null);
+  assert.deepEqual(collaborationPill("teamwork", undefined, false, true), { parts: [], uncertain: true });
   assert.deepEqual(collaborationPill("teamwork", undefined, true, true), { parts: [], uncertain: true });
   assert.deepEqual(collaborationPill("teamwork", undefined, false, false), { parts: [], uncertain: true });
   value.delegation.coverage = "partial";
@@ -62,8 +62,9 @@ test("offline and stale readings never advertise cached counts as live work", ()
   value.teamwork.counts.awaiting_review = 3;
   for (const kind of ["delegation", "teamwork"] as const) {
     assert.equal(collaborationPill(kind, value, false, true)?.parts.length, 1);
-    assert.deepEqual(collaborationPill(kind, value, true, true), { parts: [], uncertain: true });
-    assert.deepEqual(collaborationPill(kind, value, false, false), { parts: [], uncertain: true });
+    assert.equal(collaborationPill(kind, value, true, true)?.parts.length, 1);
+    assert.equal(collaborationPill(kind, value, true, true)?.uncertain, true);
+    assert.equal(collaborationPill(kind, value, false, false)?.uncertain, true);
   }
 });
 
@@ -161,6 +162,21 @@ test("an actionable delegation cannot survive a task switch within the same thre
   assert.equal(result.thread, start.thread);
   assert.equal(result.delegation.coverage, "unavailable");
   assert.deepEqual(result.delegation.rows, []);
+});
+
+test("a slow Paseo projection never holds a Teamwork read", async () => {
+  let finish!: (value: unknown) => void;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  const team = { ...unavailableCollaboration(start.thread).teamwork, version: 2, owner: start.thread, coverage: "complete" };
+  const read = createCollaborationReader(async () => start,
+    async args => args[0] === "task" ? delayed : team, new AbortController().signal);
+  const paseo = fakePaseo(() => attempt);
+  const pending = read(paseo, target, "delegation");
+  const results = await Promise.all([read(paseo, target, "teamwork"), read(paseo, target, "teamwork")]);
+  assert.equal(results[0], results[1]);
+  assert.equal(results[0].teamwork.coverage, "complete");
+  finish(delegation);
+  assert.equal((await pending).delegation.rows[0].conversation?.agentId, "child-agent");
 });
 
 test("changed controller thread discards both projections and never exposes stale rows", async () => {

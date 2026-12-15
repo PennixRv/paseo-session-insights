@@ -1,7 +1,7 @@
 import {
-  useComposers, useHosts, useWorkspaceLayout, type PluginClientContext, type PluginHostProps, type PluginHostNavigationActions,
+  openExternalUrl, useComposers, useHosts, useWorkspaceLayout, type PluginClientContext, type PluginHostProps,
 } from "@getpaseo/plugin/client";
-import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
@@ -12,7 +12,7 @@ import type { Target } from "../shared/metrics.ts";
 import { pillIconSize, RunningRing } from "./pill-style.tsx";
 import { Capsule } from "./pill.tsx";
 
-const names = { delegation: "并行委派", teamwork: "Teamwork" };
+const names = { delegation: "Paseo 协作", teamwork: "Trellis 团队协作" };
 const icons = { delegation: "Workflow", teamwork: "UsersRound" } as const;
 const tKey = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch, row.assignment, row.member]);
 const dDone = (row: DelegationActivityRow) => delegationStages[row.stage].terminal;
@@ -25,7 +25,7 @@ const marks: Record<Exclude<CollaborationMark, "running">, { name: string; color
   blocked: { name: "CircleAlert", color: "statusWarning" },
   review: { name: "ClipboardCheck", color: "accent" },
   reconciling: { name: "Hourglass", color: "foregroundMuted" },
-  pending: { name: "CircleDashed", color: "foregroundMuted" },
+  pending: { name: "Clock", color: "statusWarning" },
   preparing: { name: "CirclePlus", color: "foregroundMuted" },
   idle: { name: "CirclePause", color: "foregroundMuted" },
   done: { name: "CircleCheck", color: "statusSuccess" },
@@ -35,8 +35,8 @@ const marks: Record<Exclude<CollaborationMark, "running">, { name: string; color
 function StatusMark({ mark, colors }: { mark: CollaborationMark; colors: Colors }) {
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
     style={{ width: pillIconSize, height: pillIconSize, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-    {mark === "running" ? <RunningRing color={colors.accent} /> :
-      <Icon name={marks[mark].name} size={pillIconSize} color={colors[marks[mark].color]} />}
+    {mark === "running" ? <RunningRing color="#3b82f6" singleArc /> :
+      <Icon name={marks[mark].name} size={pillIconSize} color={mark === "review" ? "#8b5cf6" : colors[marks[mark].color]} />}
   </View>;
 }
 
@@ -68,8 +68,6 @@ type ActivityPosition = { row: string; offset: number };
 type PanelProps = Props & {
   kind: Kind; close?: () => void; historyPage?: boolean;
   position?: ActivityPosition;
-  openCompactChat?: (row: DelegationActivityRow, controller: string, position: ActivityPosition) => void;
-  openLegacy?: (row: DelegationActivityRow, controller: string) => void;
 };
 
 export function installCollaboration(
@@ -77,15 +75,16 @@ export function installCollaboration(
   getEntry: (agentId: string) => SessionBinding | undefined,
   subscribe: (listener: () => void) => () => void,
 ) {
-  const sessions = new Map<string, { entry: SessionBinding; read: Observer }>();
+  const sessions = new Map<string, { entry: SessionBinding; reads: Record<Kind, Observer> }>();
+  const activePanels = new Map<Observer, (message: string) => void>();
+  const seenFailures = new WeakMap<Observer, Set<string>>();
   const canRestoreActivity = typeof useComposers === "function" && typeof client.composers === "function";
-  let activityVisit = 0;
-  let activityReturn: { id: string; entry: SessionBinding; position: ActivityPosition; entered: boolean } | undefined;
+  let activityReturn: { entry: SessionBinding; position: ActivityPosition; entered: boolean } | undefined;
 
-  function useReading(props: Props, visible = true) {
+  function useReading(props: Props, kind: Kind, visible = true) {
     const entry = useSyncExternalStore(subscribe, () => getEntry(props.agentId));
     const observer = entry?.runtimeId && entry.serverId === props.host.id && entry.workspaceId === props.workspaceId
-      ? sessions.get(props.agentId)?.entry === entry ? sessions.get(props.agentId)?.read : undefined
+      ? sessions.get(props.agentId)?.entry === entry ? sessions.get(props.agentId)?.reads[kind] : undefined
       : undefined;
     const status = useHosts().find(host => host.serverId === props.host.id)?.status;
     const online = status === "online" || status === undefined;
@@ -94,111 +93,30 @@ export function installCollaboration(
     return { observer, current, entry, online };
   }
 
-  const screenId = "delegation-native-fallback";
-  const stopLegacyScreen = client.addScreen({
-    id: screenId,
-    title: "委派会话",
-    Component: props => <LegacyConversation {...props} agentId={props.params.controllerAgent ?? ""}
-      workspaceId={props.params.workspaceId ?? ""} rowKey={props.params.row ?? ""}
-      controller={props.params.controller ?? ""} navigation={props.navigation} />,
-  });
-  const compactChatScreen = "delegation-conversation";
-  const stopCompactChat = client.addScreen({
-    id: compactChatScreen,
-    title: params => params.title?.trim() || "委派会话",
-    Component: props => <CompactConversation {...props}
-      agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
-      rowKey={props.params.row ?? ""} controller={props.params.controller ?? ""} visit={props.params.visit} />,
-  });
-
-  function openCompactConversation(openScreen: PluginClientContext["openScreen"], target: Partial<Target>, restore?: SessionBinding) {
-    return (row: DelegationActivityRow, controller: string, position: ActivityPosition) => {
-      const visit = restore && canRestoreActivity ? String(++activityVisit) : undefined;
-      activityReturn = visit && restore ? { id: visit, entry: restore, position, entered: false } : undefined;
-      openScreen({
-        screenId: compactChatScreen,
-        params: { agentId: target.agentId ?? "", workspaceId: target.workspaceId ?? "",
-          row: dKey(row), controller, title: row.title, ...(visit ? { visit } : {}) },
-      });
-    };
-  }
-
-  // The host closes the sheet on navigation. Reopen it only after this chat took focus
-  // away and the same bound composer is back on screen.
-  function TrackActivityVisit({ visit }: { visit: string }) {
-    const focused = useComposers({ focused: true })[0];
-    useEffect(() => {
-      if (!focused && !client.composers({ focused: true })[0] && activityReturn?.id === visit) {
-        activityReturn.entered = true;
-      }
-    }, [focused, visit]);
-    return null;
-  }
-
   function RestoreActivity({ entry, open }: { entry: SessionBinding; open: (position: ActivityPosition) => void }) {
     const focused = useComposers({ focused: true })[0];
     useEffect(() => {
-      if (!focused || !activityReturn?.entered || activityReturn.entry !== entry) return;
-      if (focused !== client.composers({ focused: true })[0]) return;
-      const { position } = activityReturn;
+      const visit = activityReturn;
+      if (!visit || visit.entry !== entry) return;
+      const here = focused && focused === client.composers({ agentId: entry.agentId })[0];
+      if (!here) { visit.entered = true; return; }
+      if (!visit.entered) return;
       activityReturn = undefined;
-      if (focused === client.composers({ agentId: entry.agentId })[0]) open(position);
+      open(visit.position);
     }, [entry, focused, open]);
     return null;
-  }
-
-  function CompactConversation(props: Props & { rowKey: string; controller: string; visit?: string }) {
-    const { current, online } = useReading(props);
-    const row = online && !current?.stale ? selectedDelegationRow(current?.value?.delegation, {
-      key: props.rowKey, controller: props.controller,
-    }) : undefined;
-    return <>
-      {canRestoreActivity && props.visit && <TrackActivityVisit visit={props.visit} />}
-      {row?.conversation && typeof AgentChat === "function"
-        ? <AgentChat testID="delegation-native-conversation" hostId={props.host.id} agentId={row.conversation.agentId} composer={false} />
-        : <View style={{ padding: 16 }}>
-          <Text accessibilityLiveRegion="polite" style={{ color: props.theme.colors.foregroundMuted }}>
-            {online && (!current?.value || current.refreshing) ? "正在读取会话…" : "当前会话绑定无法核对。"}
-          </Text>
-        </View>}
-    </>;
-  }
-
-  function LegacyConversation(props: Props & { rowKey: string; controller: string; navigation?: PluginHostNavigationActions }) {
-    const { current, online, observer } = useReading(props);
-    const view = current?.value?.delegation;
-    const row = online && !current?.stale && view?.controller === props.controller
-      ? view?.rows.find(item => dKey(item) === props.rowKey) : undefined;
-    const target = row?.conversation;
-    return <View style={{ padding: 16, gap: 8 }}>
-      <Text style={{ color: props.theme.colors.foreground }}>
-        {target ? "此客户端将按 Paseo 原有标签规则打开会话。" : "暂无法核对会话绑定。"}
-      </Text>
-      {target && props.navigation && <Pressable accessibilityRole="button" style={{ minHeight: 44 }}
-        onPress={() => {
-          void observer?.refresh().then(latest => {
-            const projected = latest.value?.delegation;
-            const now = projected?.controller === props.controller
-              ? projected?.rows.find(item => dKey(item) === props.rowKey)?.conversation : undefined;
-            if (!latest.stale && now?.agentId === target.agentId && now.workspaceId === target.workspaceId)
-              props.navigation?.openAgent({ serverId: props.host.id, agentId: now.agentId });
-          });
-        }}>
-        <Text style={{ color: props.theme.colors.accent }}>使用 Paseo 打开会话</Text>
-      </Pressable>}
-    </View>;
   }
 
   function Panel(props: PanelProps) {
     const { kind, theme, layout, close } = props;
     const { colors } = theme;
-    const { observer, current, entry, online } = useReading(props);
+    const { observer, current, entry, online } = useReading(props, kind);
     const view = current?.value?.[kind];
     const delegation = current?.value?.delegation;
     const team = current?.value?.teamwork;
-    const [history, setHistory] = useState(Boolean(props.historyPage));
-    type Selection = { key: string; controller: string | null } &
-      ({ type: "chat"; address: NonNullable<DelegationActivityRow["conversation"]> } | { type: "evidence" });
+    const [history, setHistory] = useState(Boolean(props.historyPage) ||
+      Boolean(props.position && delegation?.rows.some(row => dKey(row) === props.position?.row && dDone(row))));
+    type Selection = { key: string; controller: string | null };
     const [selection, setSelection] = useState<Selection>();
     const [message, setMessage] = useState("");
     const [opening, setOpening] = useState<string>();
@@ -209,10 +127,7 @@ export function installCollaboration(
     const liveness = useRef(true);
     const pressing = useRef(false);
     const selected = selectedDelegationRow(delegation, selection);
-    const latestConversation = selected?.conversation;
-    const conversation = online && !current?.stale && selection?.type === "chat" &&
-      selection.address.agentId === latestConversation?.agentId &&
-      selection.address.workspaceId === latestConversation.workspaceId ? latestConversation : null;
+    const toast = useToast();
     const { height } = useWindowDimensions();
     const panelHeight = layout.compact ? Math.min(580, Math.floor(height * 0.65)) : Math.min(440, Math.floor(height * 0.65));
     useEffect(() => {
@@ -220,12 +135,19 @@ export function installCollaboration(
       return () => { liveness.current = false; };
     }, []);
     useEffect(() => {
+      if (!observer || kind !== "teamwork") return;
+      activePanels.set(observer, setMessage);
+      return () => { if (activePanels.get(observer) === setMessage) activePanels.delete(observer); };
+    }, [observer, kind]);
+    useEffect(() => {
       setSelection(undefined);
-      setHistory(Boolean(props.historyPage));
+      setHistory(Boolean(props.historyPage) ||
+        Boolean(props.position && observer?.get().value?.delegation.rows.some(row =>
+          dKey(row) === props.position?.row && dDone(row))));
       setMessage("");
       setOpening(undefined);
       listOffset.current = 0;
-    }, [observer, props.historyPage]);
+    }, [observer, props.historyPage, props.position]);
 
     function back() {
       if (selected && dDone(selected)) setHistory(true);
@@ -241,7 +163,7 @@ export function installCollaboration(
     async function open(row: DelegationActivityRow, evidence = false) {
       if (pressing.current) return;
       if (evidence || !row.conversation || !observer || !online || current?.stale) {
-        setSelection({ key: dKey(row), type: "evidence", controller: delegation?.controller ?? null });
+        setSelection({ key: dKey(row), controller: delegation?.controller ?? null });
         return;
       }
       pressing.current = true;
@@ -252,19 +174,21 @@ export function installCollaboration(
         const verified = checked.value?.delegation;
         const latest = verified?.controller === delegation?.controller
           ? verified?.rows.find(item => dKey(item) === dKey(row)) : undefined;
-        if (checked.stale || !latest?.conversation ||
+        if (checked.stale || !verified?.controller || !latest?.conversation ||
             latest.conversation.agentId !== row.conversation.agentId ||
             latest.conversation.workspaceId !== row.conversation.workspaceId) {
           setMessage("会话绑定已变更或暂不可核对。");
           return;
         }
         setMessage("");
-        if (props.openCompactChat && verified?.controller && typeof AgentChat === "function") {
-          props.openCompactChat(latest, verified.controller, { row: dKey(latest), offset: listOffset.current });
-          return;
-        }
-        setSelection({ key: dKey(latest), type: "chat", controller: verified?.controller ?? null,
-          address: latest.conversation });
+        if (entry && close && canRestoreActivity)
+          activityReturn = { entry, position: { row: dKey(latest), offset: listOffset.current }, entered: false };
+        await openExternalUrl(`paseo://h/${encodeURIComponent(props.host.id)}/agent/${encodeURIComponent(latest.conversation.agentId)}`);
+        close?.();
+      } catch {
+        activityReturn = undefined;
+        if (liveness.current) setMessage("Paseo 暂时无法打开此会话。");
+        else toast.error("Paseo 暂时无法打开此会话。");
       } finally {
         pressing.current = false;
         if (liveness.current) setOpening(undefined);
@@ -283,41 +207,26 @@ export function installCollaboration(
         {icon ? <Icon name={icon} size={pillIconSize} color={colors.foregroundMuted} /> : <Text style={messageStyle}>{label}</Text>}
       </TrackButton>;
 
-    function existingTab(id: string, workspaceId: string) {
-      if (workspaceId !== props.workspaceId || typeof client.workspaceLayout !== "function") return undefined;
-      const hostLayout = client.workspaceLayout(workspaceId);
-      const state = hostLayout.get();
-      const matches = state.tabs.filter(tab => tab.panelId === "paseo/agent" && tab.params.agentId === id &&
-        (tab.paneId === null || state.panes.some(pane => pane.id === tab.paneId && pane.kind === "main")));
-      if (matches.length === 1) return { tabId: matches[0].id, hostLayout };
-    }
-    const existing = conversation ? existingTab(conversation.agentId, conversation.workspaceId) : undefined;
-    const dRows = online && !current?.stale ? delegation?.rows ?? [] : [];
-    const tRows = online && !current?.stale ? team?.rows ?? [] : [];
+    const dRows = delegation?.rows ?? [];
+    const tRows = (history ? team?.history ?? team?.rows : team?.rows) ?? [];
     const entries = kind === "delegation" ? dRows.length : tRows.length;
-    const closed = kind === "delegation" ? dRows.filter(dDone).length : tRows.filter(tDone).length;
-    const warning = online && current?.refreshing ? "正在更新状态…"
-      : !entry?.runtimeId || !online || current?.stale ? "当前会话状态无法核对。"
+    const closed = kind === "delegation" ? dRows.filter(dDone).length : (team?.history ?? tRows.filter(tDone)).length;
+    const warning = !entry?.runtimeId || !online ? view ? "暂无法更新，显示最近状态。" : "当前会话状态无法核对。"
+      : current?.refreshing ? "正在更新状态…"
       : !view ? "正在读取…"
-        : view.coverage === "unavailable" ? "暂无法读取状态。"
-          : view.coverage === "partial" ? "只读到部分状态。" : "";
-    const dVisible = props.historyPage ? dRows.filter(row => history ? dDone(row) : !dDone(row)) : dRows.filter(row => !dDone(row) || selection?.key === dKey(row));
-    const tVisible = teamworkPanelRows(tRows, Boolean(props.historyPage && history));
+      : current?.stale ? view.coverage === "unavailable" ? "暂无法读取状态。" : "暂无法更新，显示最近状态。"
+      : view.coverage === "unavailable" ? "暂无法读取状态。"
+      : view.coverage === "partial" ? "只读到部分状态。" : "";
+    const dVisible = dRows.filter(row => history ? dDone(row) : !dDone(row));
+    const tVisible = teamworkPanelRows(tRows, history);
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
 
     return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
         {action("返回列表", back, "ArrowLeft")}
         <Text accessibilityRole="header" numberOfLines={1} style={{ ...titleStyle, flex: 1 }}>
-          {selected?.title ?? "委派会话"}
+          {selected?.title ?? "协作者会话"}
         </Text>
-        {selection?.type === "chat" && existing && action("定位已打开的会话", () => {
-          if (!conversation) return;
-          const currentTab = existingTab(conversation.agentId, conversation.workspaceId);
-          if (!currentTab || currentTab.tabId !== existing.tabId) return;
-          currentTab.hostLayout.focus(currentTab.tabId);
-          close?.();
-        }, "PanelsTopLeft")}
       </View>}
       <ScrollView ref={list} style={selection ? { display: "none" } : { flexShrink: 1 }}
         onContentSizeChange={props.position && ((_width, height) => {
@@ -339,21 +248,21 @@ export function installCollaboration(
         {kind === "delegation" ? dVisible.map(row => {
           const key = dKey(row);
           const status = delegationStages[row.stage];
-          const canOpenChat = Boolean(row.conversation && online && !current?.stale);
+          const canOpenChat = Boolean(row.conversation && delegation?.controller && online && !current?.stale);
           const details = `${status.label}${row.archived ? " · 会话已归档" : ""}`;
           return <View key={key} style={{ flexDirection: "row", alignItems: "center" }}>
             <TrackButton rowRef={element => { if (element) rowRefs.current.set(key, element); else rowRefs.current.delete(key); }}
               label={`${row.title}，${details}，${canOpenChat ? "打开会话" : "查看工作包证据"}`}
-              onPress={() => { void open(row); }} testID="delegation-activity-row" busy={opening === key}
+              onPress={() => { void open(row, !canOpenChat); }} testID="delegation-activity-row" busy={opening === key}
               highlight={colors.surface2} style={[rowStyle, { flex: 1 }]}>
-              <StatusMark mark={opening === key ? "running" : status.mark} colors={colors} />
+              <StatusMark mark={status.mark} colors={colors} />
               <Text numberOfLines={1} style={[titleStyle, { flexShrink: 1, minWidth: 0 }]}>{row.title}</Text>
               <Text numberOfLines={1} style={[statusTextStyle, { flexShrink: 1 }]}>· {details}</Text>
             </TrackButton>
             {canOpenChat && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
           </View>;
         }) : tVisible.map(row => {
-          const { title, status } = teamworkRowText(row);
+          const { title, status } = teamworkRowText(row, tVisible);
           return <View key={tKey(row)} testID="teamwork-activity-row" style={rowStyle} accessible
             accessibilityLabel={`${title}，${status}`}>
             <StatusMark mark={teamworkStages[row.state].mark} colors={colors} />
@@ -361,7 +270,7 @@ export function installCollaboration(
             <Text numberOfLines={1} style={statusTextStyle}>· {status}</Text>
           </View>;
         })}
-        {props.historyPage && closed > 0 && <TrackButton label={history ? "查看未结活动" : `查看已结束（${closed}）`}
+        {(history || closed > 0) && <TrackButton label={history ? "查看未结活动" : `查看已结束（${closed}）`}
           highlight={colors.surface2} onPress={() => setHistory(!history)} style={rowStyle}>
           <Icon name={history ? "List" : "History"} size={14} color={colors.foregroundMuted} />
           <Text style={messageStyle}>{history ? "查看未结活动" : `查看已结束（${closed}）`}</Text>
@@ -370,21 +279,13 @@ export function installCollaboration(
         {kind === "teamwork" && team?.more && <Text style={messageStyle}>仅显示前 {entries} 项，胶囊计数含已核对的其他记录。</Text>}
       </ScrollView>
       {selection && <View style={{ flex: 1, minHeight: 0 }}>
-        {selection.type === "chat" && conversation && typeof AgentChat === "function"
-          ? <AgentChat testID="delegation-native-conversation" hostId={props.host.id} agentId={conversation.agentId} composer={false} />
-          : <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
-            {selection.type === "chat" && <Text style={messageStyle}>
-              {conversation ? "当前 Paseo 客户端没有内嵌查看能力。"
-                : online && (!current?.value || current.refreshing) ? "正在读取会话…" : "当前会话绑定无法核对。"}
-            </Text>}
-            {selection.type === "chat" && conversation && selected && props.openLegacy && delegation?.controller &&
-              action("使用 Paseo 打开会话", () => props.openLegacy?.(selected, delegation.controller!))}
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
             {selected && <Text selectable style={messageStyle}>任务记录：{selected.evidence}</Text>}
             {selected?.review?.headCommit && <Text selectable style={messageStyle}>提交：{selected.review.headCommit}</Text>}
             {selected?.review && <Text style={messageStyle}>
               {selected.review.checks} 项检查记录 · {selected.review.limitations} 项限制 · {selected.review.remaining} 项未结
             </Text>}
-          </ScrollView>}
+        </ScrollView>
       </View>}
     </View>;
   }
@@ -395,12 +296,7 @@ export function installCollaboration(
     const title = `${names[kind]}记录`;
     return [
       client.addScreen({ id, title, Component: props => <Panel {...props} kind={kind} historyPage
-        agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""}
-        openCompactChat={kind === "delegation" && props.layout.compact && typeof props.openScreen === "function"
-          ? openCompactConversation(props.openScreen, props.params) : undefined}
-        openLegacy={(row, controller) => props.openScreen({ screenId, params: {
-          controllerAgent: props.params.agentId, workspaceId: props.params.workspaceId, row: dKey(row), controller,
-        } })} /> }),
+        agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""} /> }),
       client.addCommandCenterItem({ id, context: "agent", title, icon: icons[kind],
         onSelect: ({ agent, workspace, openScreen }) => openScreen({ screenId: id, params: {
           agentId: agent.id, workspaceId: workspace.id,
@@ -418,61 +314,77 @@ export function installCollaboration(
           return !tabs.length || tabs.some(tab => props.layout.compact ? state.focusedTabId === tab.id :
             state.panes.some(pane => pane.kind === "main" && pane.activeTabId === tab.id));
         });
-        const { current, online, entry } = useReading(props, visible);
+        const { observer, current, online, entry } = useReading(props, kind, visible);
+        const toast = useToast();
+        useEffect(() => {
+          if (kind !== "teamwork" || !observer || !visible || !online || current?.stale ||
+              current?.value?.teamwork.coverage !== "complete") return;
+          const failures = (current.value.teamwork.history ?? current.value.teamwork.rows)
+            .filter(row => row.state === "settled_failed" && row.attempt);
+          const key = (row: TeamworkActivityRow) => `${tKey(row)}:${row.attempt}`;
+          const previous = seenFailures.get(observer);
+          const added = previous ? failures.filter(row => !previous.has(key(row))) : [];
+          const seen = previous ?? new Set<string>();
+          for (const row of failures) seen.add(key(row));
+          seenFailures.set(observer, seen);
+          if (added.length) {
+            const text = added.length === 1
+              ? `${teamworkRowText(added[0]).title}：${teamworkRowText(added[0]).status}`
+              : `${added.length} 项工作结算失败，可在记录中查看。`;
+            const notifyPanel = activePanels.get(observer);
+            if (notifyPanel) notifyPanel(text); else toast.error(text);
+          }
+        }, [current, kind, observer, online, toast, visible]);
         const { colors } = props.theme;
         const presentation = collaborationPill(kind, current?.value, current?.stale ?? false, online, current?.refreshing);
         if (!visible || !entry?.runtimeId || !presentation) return null;
         const { parts, uncertain } = presentation;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
           uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
-        return <Capsule item={props} testID={`${kind}-pill`} label={label}
-          restore={canRestoreActivity && kind === "delegation" && props.layout.compact ? open =>
+        return <Capsule item={props} testID={`${kind}-pill`} label={label} anchoredOnCompact
+          restore={canRestoreActivity && kind === "delegation" ? open =>
             <RestoreActivity entry={entry} open={position => { returnPosition.current = position; open(); }} /> : undefined}
           content={frame => {
             const position = returnPosition.current;
             return <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
-            kind={kind} position={position}
-            openCompactChat={kind === "delegation" && frame.layout.compact && typeof frame.openScreen === "function"
-              ? openCompactConversation(frame.openScreen, props, entry) : undefined}
-            openLegacy={(row, controller) => {
-              frame.close();
-              frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
-                row: dKey(row), controller } });
-            }} />;
+            kind={kind} position={position} />;
           }}
           onPress={() => { returnPosition.current = undefined; }}
           parts={[
             { icon: <Icon name={icons[kind]} size={pillIconSize} color={colors.foregroundMuted} /> },
             ...parts.map(part => ({
-              icon: <StatusMark mark={part.mark} colors={colors} />,
+              icon: <StatusMark mark={part.mark === "running" && (current?.stale || !online) ? "idle" : part.mark} colors={colors} />,
               text: part.count > 999 ? "999+" : String(part.count),
             })),
-            ...(uncertain ? [{ icon: current?.refreshing && online
-              ? <RunningRing color={colors.foregroundMuted} />
-              : <Icon name="CircleHelp" size={pillIconSize} color={colors.foregroundMuted} /> }] : []),
+            ...(uncertain ? [{ icon: <Icon name={current?.refreshing && online ? "Clock" : "CircleHelp"}
+              size={pillIconSize} color={colors.foregroundMuted} /> }] : []),
           ]} />;
       },
     })) : undefined;
 
   function remove(agentId: string, forget = true) {
     if (activityReturn?.entry.agentId === agentId) activityReturn = undefined;
-    sessions.get(agentId)?.read.dispose(forget);
+    const reads = sessions.get(agentId)?.reads;
+    if (reads) for (const read of Object.values(reads)) read.dispose(forget);
     sessions.delete(agentId);
   }
 
   const foreground = (state: string | null) => state !== "background" && state !== "inactive";
   const app = AppState.addEventListener("change", state => {
-    for (const { read } of sessions.values()) read.setForeground(foreground(state));
+    for (const { reads } of sessions.values()) for (const read of Object.values(reads)) read.setForeground(foreground(state));
   });
   return {
     set(entry: SessionBinding) {
+      if (sessions.get(entry.agentId)?.entry === entry) return;
       remove(entry.agentId);
       if (!entry.runtimeId) return;
       const target = { agentId: entry.agentId, workspaceId: entry.workspaceId };
       const binding = JSON.stringify([entry.serverId, entry.workspaceId, entry.agentId, entry.runtimeId]);
-      const read = observeCollaboration(entry.runtimeId, () => client.rpc(collaborationRpc, target), undefined, binding);
-      read.setForeground(foreground(AppState.currentState));
-      sessions.set(entry.agentId, { entry, read });
+      const read = (kind: Kind) => observeCollaboration(entry.runtimeId!, () => client.rpc(collaborationRpc, { ...target, kind }),
+        undefined, `${binding}:${kind}`, kind);
+      const reads = { delegation: read("delegation"), teamwork: read("teamwork") };
+      for (const observer of Object.values(reads)) observer.setForeground(foreground(AppState.currentState));
+      sessions.set(entry.agentId, { entry, reads });
     },
     remove,
     dispose() {
@@ -480,8 +392,6 @@ export function installCollaboration(
       for (const id of sessions.keys()) remove(id);
       dispose?.forEach(stop => stop());
       stopHistory.forEach(stop => stop());
-      stopLegacyScreen();
-      stopCompactChat();
     },
   };
 }

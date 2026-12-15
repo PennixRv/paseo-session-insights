@@ -5,13 +5,30 @@ const settleDelay = 5_000;
 const retryDelays = [2_000, 4_000, 8_000];
 const performanceIds = ["ttft", "tps"] as const;
 type Performance = Partial<Record<typeof performanceIds[number], Metric>>;
-const performanceKey = Symbol.for("paseo-session-insights/performance-cache/v1");
-const app = globalThis as typeof globalThis & { [performanceKey]?: Map<string, Performance> };
-const recentPerformance = app[performanceKey] ??= new Map<string, Performance>();
+const sessionKey = Symbol.for("paseo-session-insights/session-cache/v2");
+const app = globalThis as typeof globalThis & { [sessionKey]?: Map<string, {
+  snapshot: SessionSnapshot; performance?: Performance; retainedAt: number;
+}> };
+const recentSessions = app[sessionKey] ??= new Map();
+const retainMs = 2 * refreshInterval;
+const transient = (state: Metric["state"]) =>
+  state === "loading" || state === "waiting" || state === "error" || state === "rate-limited";
+
+function withPrevious(snapshot: SessionSnapshot, previous: SessionSnapshot | undefined): SessionSnapshot {
+  if (!previous) return snapshot;
+  const metrics = { ...snapshot.metrics };
+  for (const id of sessionMetricIds) {
+    const prior = previous.metrics[id];
+    if (transient(metrics[id].state) && "value" in prior) metrics[id] = { ...prior, state: "stale" };
+  }
+  return { ...snapshot, metrics };
+}
 
 export function createSession(read: () => Promise<SessionSnapshot>, clock = Date.now, binding?: string) {
-  let current = sessionSnapshot(emptySnapshot("loading"));
-  let performance = binding === undefined ? undefined : recentPerformance.get(binding);
+  const remembered = binding === undefined ? undefined : recentSessions.get(binding);
+  let trusted = remembered && clock() < remembered.retainedAt + retainMs ? remembered : undefined;
+  let current = withPrevious(sessionSnapshot(emptySnapshot("loading")), trusted?.snapshot);
+  let performance = trusted?.performance;
   const listeners = new Set<() => void>();
   let readers = 0;
   let generation = 0;
@@ -24,10 +41,10 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   let running = false;
   let settleAt: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let status = { running, reading: false };
+  let status = { running, reading: false, connected };
 
   function notify() {
-    status = { running, reading: !!inFlight };
+    status = { running, reading: !!inFlight, connected };
     for (const listener of listeners) listener();
   }
 
@@ -45,7 +62,7 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   }
 
   function publish(snapshot: SessionSnapshot) {
-    current = snapshot;
+    current = withPrevious(snapshot, trusted && clock() < trusted.retainedAt + retainMs ? trusted.snapshot : undefined);
     const next: Performance = {};
     for (const id of performanceIds) {
       const reading = snapshot.metrics[id];
@@ -57,15 +74,15 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       }
     }
     performance = next.ttft || next.tps ? next : undefined;
+    if (sessionMetricIds.some(id => "value" in snapshot.metrics[id])) {
+      trusted = { snapshot, performance, retainedAt: clock() };
+    } else if (sessionMetricIds.every(id => !transient(snapshot.metrics[id].state) && !("value" in snapshot.metrics[id]))) {
+      trusted = undefined;
+    }
     if (binding !== undefined) {
-      recentPerformance.delete(binding);
-      if (performance) {
-        recentPerformance.set(binding, performance);
-        if (recentPerformance.size > 128) {
-          const oldest = recentPerformance.keys().next().value;
-          if (oldest !== undefined) recentPerformance.delete(oldest);
-        }
-      }
+      recentSessions.delete(binding);
+      if (trusted) recentSessions.set(binding, trusted);
+      if (recentSessions.size > 128) recentSessions.delete(recentSessions.keys().next().value!);
     }
   }
 
@@ -147,7 +164,14 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       if (connected === online) return;
       connected = online;
       if (online) resume();
+      else {
+        generation++;
+        inFlight = undefined;
+        current = withPrevious(sessionSnapshot(emptySnapshot("error")),
+          trusted && clock() < trusted.retainedAt + retainMs ? trusted.snapshot : undefined);
+      }
       schedule();
+      notify();
     },
     attach() {
       readers++;
@@ -164,7 +188,7 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       };
     },
     invalidate(nextBinding?: string) {
-      if (binding !== undefined) recentPerformance.delete(binding);
+      if (binding !== undefined) recentSessions.delete(binding);
       generation += 1;
       inFlight = undefined;
       nextReadAt = 0;
@@ -172,14 +196,15 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       settleAt = undefined;
       current = sessionSnapshot(emptySnapshot("loading"));
       binding = nextBinding;
-      if (binding !== undefined) recentPerformance.delete(binding);
+      if (binding !== undefined) recentSessions.delete(binding);
+      trusted = undefined;
       performance = undefined;
       if (visible()) void refresh(true);
       schedule();
       notify();
     },
     dispose(forget = false) {
-      if (forget && binding !== undefined) recentPerformance.delete(binding);
+      if (forget && binding !== undefined) recentSessions.delete(binding);
       disposed = true;
       clearTimeout(timer);
       listeners.clear();

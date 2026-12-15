@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Pressable, View, useWindowDimensions } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
-import { detailGroups, labels, type SessionMetricId } from "../shared/metrics.ts";
+import { detailGroups, labels, sessionMetricIds, type SessionMetricId } from "../shared/metrics.ts";
 import type { InsightSession } from "./session.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricFontSize, metricRows, metricSection } from "./metric-grid.tsx";
 
@@ -38,6 +38,14 @@ export function SidebarMetrics({
   narrow: boolean; visible?: boolean;
 }) {
   const snapshot = useSessionMetrics(session, host.id, visible);
+  const { connected, reading } = useSyncExternalStore(session.subscribe, session.status);
+  const states = sessionMetricIds.map(id => snapshot.metrics[id].state);
+  const hasPrevious = states.includes("stale");
+  const note = !connected
+    ? hasPrevious ? "已断开，显示上次读数" : "已断开，暂无可用读数"
+    : hasPrevious
+      ? reading ? "正在更新，暂留上次读数" : "部分指标显示上次读数"
+      : states.every(state => state === states[0]) ? stateLabels[states[0]] : "";
   const { fontScale } = useWindowDimensions();
   const titleHeight = Math.ceil(metricFontSize(theme) * 19 / 14) * fontScale;
   const copySize = Math.min(14, titleHeight - 2);
@@ -77,6 +85,7 @@ export function SidebarMetrics({
           : sessionRows.filter((_, i) => i % 2 === 0).map((id, i) =>
             <MetricRow key={id}>{renderMetric(id)}{renderMetric(sessionRows[i * 2 + 1])}</MetricRow>)}
       </View>
+      {!!note && <MetricText theme={theme} small testID="insights-sidebar-status">{note}</MetricText>}
       <MetricDivider theme={theme} />
       <View testID="insights-workflow-section" style={{ gap: metricRows }}>
         <MetricRow>

@@ -4,7 +4,8 @@ const cacheKey = Symbol.for("paseo-session-insights/collaboration-activity/v1");
 const app = globalThis as typeof globalThis & { [cacheKey]?: Map<string, Collaboration> };
 const recentActivity = app[cacheKey] ??= new Map<string, Collaboration>();
 
-export function observeCollaboration(thread: string, load: () => Promise<Collaboration>, interval = 5000, binding?: string) {
+export function observeCollaboration(thread: string, load: () => Promise<Collaboration>, interval = 5000,
+  binding?: string, kind?: "delegation" | "teamwork") {
   type Reading = { value?: Collaboration; stale: boolean; refreshing?: true };
   const remembered = binding === undefined ? undefined : recentActivity.get(binding);
   let reading: Reading = remembered ? { value: remembered, stale: true, refreshing: true } : { stale: false };
@@ -34,12 +35,15 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
       if (value.thread !== thread) {
         if (binding !== undefined) recentActivity.delete(binding);
         set({ value: unavailableCollaboration(thread), stale: true });
+      } else if (kind && value[kind].coverage === "unavailable" &&
+          !(kind === "delegation" && value.delegation.controller !== reading.value?.delegation.controller)) {
+        set({ value: reading.value ?? value, stale: true });
       } else {
         if (binding !== undefined) {
           recentActivity.delete(binding);
           // Only counts survive a remount; never restore a conversation address or history row.
           recentActivity.set(binding, {
-            ...value, delegation: { ...value.delegation, rows: [] }, teamwork: { ...value.teamwork, rows: [] },
+            ...value, delegation: { ...value.delegation, rows: [] }, teamwork: { ...value.teamwork, rows: [], history: undefined },
           });
           if (recentActivity.size > 128) recentActivity.delete(recentActivity.keys().next().value!);
         }
@@ -59,6 +63,7 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
       }
     });
     pending = request;
+    set({ ...reading, refreshing: true });
     return request;
   }
   function resume() {

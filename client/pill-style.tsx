@@ -31,7 +31,7 @@ type RingElement = {
     { startTime: number; cancel(): void };
 };
 
-export function RunningRing({ color, size = pillIconSize }: { color: string; size?: number }) {
+export function RunningRing({ color, size = pillIconSize, singleArc = false }: { color: string; size?: number; singleArc?: boolean }) {
   const ref = useRef<View>(null);
   const [moving, setMoving] = useState(false);
   useEffect(() => {
@@ -70,9 +70,9 @@ export function RunningRing({ color, size = pillIconSize }: { color: string; siz
   const position = { position: "absolute", width: ringSize, height: ringSize } as const;
   const arc = <View style={{ ...ring, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />;
   return <View testID="insights-running-ring" style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
-    <View style={{ ...ring, borderColor: color, opacity: 0.3 }} />
+    {!singleArc && <View style={{ ...ring, borderColor: color, opacity: 0.3 }} />}
     {rotation ? <Animated.View style={[position, moving && { transform: [{ rotate: rotation }] }]}>{arc}</Animated.View>
       : <View ref={ref} style={position}>{arc}</View>}
-    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
+    {!singleArc && <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
   </View>;
 }

@@ -3,6 +3,6 @@
   "name": "会话指标",
   "description": "在 Paseo 中显示当前 Codex 会话指标及 CPA 的 ChatGPT 账号总览。",
   "requirements": {
-    "paseo": ">=0.17.2"
+    "paseo": ">=0.21.3"
   }
 }

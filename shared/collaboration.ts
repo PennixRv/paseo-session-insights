@@ -13,14 +13,19 @@ export const delegationStates = ["preparing", "pending", "running", "blocked", "
 const teamworkCounts = z.record(z.enum(teamworkStates), stamp);
 const delegationCounts = z.record(z.enum(delegationStates), stamp);
 const binding = z.string().regex(/^(?:sha256:)?[a-f0-9]{64}$/);
-export const teamworkSource = z.object({
-  version: z.literal(2), owner: id, observedAt: stamp, coverage: z.enum(["complete", "partial"]),
-  counts: teamworkCounts, more: z.boolean(),
-  rows: z.array(z.object({
+const teamworkRow = z.object({
     scope: z.enum(["project", "global"]), project: z.string().min(1).max(512), channel: id,
     revision: stamp, generation: id, batch: id.nullable(), member: id.nullable(), assignment: id.nullable(),
     state: z.enum(teamworkStates),
-  })).max(128),
+    attempt: id.optional(),
+    report: z.enum(["missing", "invalid", "awaiting_review", "accepted", "unknown"]).optional(),
+    failure: z.enum(["capacity", "transport", "rate_limit", "unavailable", "policy", "permission", "unknown"]).optional(),
+});
+export const teamworkSource = z.object({
+  version: z.literal(2), owner: id, observedAt: stamp, coverage: z.enum(["complete", "partial"]),
+  counts: teamworkCounts, more: z.boolean(),
+  rows: z.array(teamworkRow).max(128),
+  history: z.array(teamworkRow).max(128).optional(),
 });
 export const delegationSourceRow = delegationRow.extend({
   childId: id, control: binding, binding, serverId: id.nullable(), reconciling: z.boolean(),
@@ -47,7 +52,9 @@ export type Collaboration = z.infer<typeof collaborationOutput>;
 export type DelegationActivityRow = z.infer<typeof delegationActivityRow>;
 export type TeamworkActivityRow = Collaboration["teamwork"]["rows"][number];
 export const collaborationRpc = defineRpc({
-  name: "collaboration.activity", input: targetSchema, output: collaborationOutput,
+  name: "collaboration.activity", input: targetSchema.extend({
+    kind: z.enum(["delegation", "teamwork"]).optional(),
+  }), output: collaborationOutput,
 });
 
 export function emptyDelegationCounts(): Collaboration["delegation"]["counts"] {

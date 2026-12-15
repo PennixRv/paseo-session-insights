@@ -220,7 +220,7 @@ test("the capsule reopens with the last performance sample while the same sessio
     delayed.resolve(emptySnapshot("rate-limited"));
     await pending;
     assert.equal(reopened.performance()?.ttft, sample?.ttft);
-    assert.equal(reopened.current().metrics.ttft.state, "rate-limited");
+    assert.equal(reopened.current().metrics.ttft.state, "stale");
     response = Promise.resolve(fixtureSnapshot(2));
     await reopened.refresh();
     assert.equal(reopened.performance()?.ttft?.observedAt, 2);
@@ -257,10 +257,12 @@ test("an idle session publishes RPC failures and recovers with a fresh reading",
     session.setForeground(true);
     await tick();
     assert.equal(calls, 2);
-    assert.deepEqual(session.current(), sessionSnapshot(emptySnapshot("error")));
+    assert.equal(session.current().metrics.input.state, "stale");
+    assert.equal(session.current().metrics.input.observedAt, 1_000);
     await tick(2_000);
     assert.equal(calls, 3);
-    assert.deepEqual(session.current(), sessionSnapshot(emptySnapshot("error")));
+    assert.equal(session.current().metrics.input.state, "stale");
+    assert.equal(session.current().metrics.input.observedAt, 1_000);
     await tick(4_000);
     assert.equal(calls, 4);
     assert.equal(session.current().metrics.input.observedAt, 12_000);
@@ -272,7 +274,7 @@ test("an idle session publishes RPC failures and recovers with a fresh reading",
   }
 });
 
-test("failed and throttled refreshes replace old ready values, and relinking reads a new generation", async () => {
+test("transient failures retain same-session values; relinking and identity loss clear them", async () => {
   let response = fixtureSnapshot(1);
   const late = deferred<typeof response>();
   let readLate = false;
@@ -283,7 +285,8 @@ test("failed and throttled refreshes replace old ready values, and relinking rea
     for (const state of ["error", "rate-limited", "unlinked"] as const) {
       response = emptySnapshot(state);
       await session.refresh();
-      assert.deepEqual(session.current(), response);
+      if (state === "unlinked") assert.equal(session.current().metrics.input.state, "unlinked");
+      else assert.equal(session.current().metrics.input.state, "stale");
       response = fixtureSnapshot(2);
       await session.refresh();
       assert.equal(session.current().metrics.input.observedAt, 2);

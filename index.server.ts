@@ -50,7 +50,7 @@ export default function contribute(server: PluginServerContext) {
       scope.root, 4000), scope.serverId, paseo.agents);
   });
   const readCollaboration = createCollaborationReader(delegateTarget, run, lifetime.signal);
-  server.handle(collaborationRpc, (target, { paseo }) => readCollaboration(paseo, target));
+  server.handle(collaborationRpc, ({ kind, ...target }, { paseo }) => readCollaboration(paseo, target, kind));
   function projectProgress(root: string) {
     const existing = progress.get(root);
     const now = Date.now();
@@ -89,7 +89,8 @@ export default function contribute(server: PluginServerContext) {
     const handle = paseo.agents.ref(agentId);
     const value = await handle.refresh();
     if (!value || value.agent.id !== agentId || value.agent.workspaceId !== workspaceId ||
-      value.agent.provider !== "codex" || value.agent.archivedAt || value.agent.status === "closed") return null;
+      value.agent.provider !== "codex" || value.agent.archivedAt ||
+      (value.agent.status === "closed" && !value.agent.runtimeInfo?.sessionId)) return null;
     const { serverId } = handle.address;
     if (!serverId) return null;
     return {

@@ -3,7 +3,7 @@ import type { Metric, MetricId } from "./metrics.ts";
 export const stateLabels: Record<Metric["state"], string> = {
   loading: "正在读取", waiting: "等待记录", "no-records": "暂无记录", unsupported: "来源未接入",
   unlinked: "会话尚未关联", forbidden: "无法访问", error: "暂时读取失败", "rate-limited": "来源限流",
-  ready: "", partial: "部分覆盖", stale: "已过期",
+  ready: "", partial: "部分覆盖", stale: "上次读数",
 };
 
 const accountDate = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit" });
