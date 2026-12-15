@@ -38,10 +38,10 @@ function usePillWidth(key: string) {
 
 type Content = (frame: PluginPopoverProps) => ReactNode;
 
-export function Capsule({ item, label, testID, children, content, restore, onPress, wide }: {
-  item: Props; label: string; testID: string; children: ReactNode; content: Content;
+export function Capsule({ item, label, testID, children, content, restore, onPress }: {
+  item: Props; label: string; testID: string; children: ReactNode; content?: Content;
   restore?: (open: () => void) => ReactNode;
-  onPress?: () => void; wide?: boolean;
+  onPress?: () => void;
 }) {
   const button = useRef<View>(null);
   const opened = useRef(false);
@@ -58,6 +58,7 @@ export function Capsule({ item, label, testID, children, content, restore, onPre
   useEffect(() => () => { opened.current = false; }, []);
 
   function open() {
+    if (!content) return;
     if (item.layout.compact) {
       item.openPopover(frame => <>{content(frame)}</>);
       return;
@@ -73,33 +74,35 @@ export function Capsule({ item, label, testID, children, content, restore, onPre
     });
   }
 
+  const body = <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+    onLayout={event => sizing.measure(event.nativeEvent.layout.width)}
+    style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 6 }}>
+    {children}
+  </View>;
+  const chrome = [pillBody(item.theme), { width: sizing.width }];
+  if (!content) return <View testID={testID} accessible accessibilityLabel={label} style={chrome}>{body}</View>;
   return <>
     {restore?.(open)}
     <Pressable ref={button} collapsable={false} testID={testID} accessibilityRole="button"
       accessibilityLabel={label} accessibilityState={item.layout.compact ? undefined : { expanded: !!anchor }}
       onPress={() => { onPress?.(); open(); }} onHoverIn={() => setActive(true)} onHoverOut={() => setActive(false)}
       onFocus={() => setActive(true)} onBlur={() => setActive(false)}
-      style={({ pressed }) => [pillBody(item.theme), { width: sizing.width },
+      style={({ pressed }) => [...chrome,
         (active || pressed || anchor) && { backgroundColor: item.theme.colors.surface2 }]}>
-      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-        onLayout={event => sizing.measure(event.nativeEvent.layout.width)}
-        style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 6 }}>
-        {children}
-      </View>
+      {body}
     </Pressable>
-    {anchor && <AnchoredSurface anchor={anchor} theme={item.theme} onClose={close} testID={`${testID}-popover`} wide={wide}>
+    {anchor && <AnchoredSurface anchor={anchor} theme={item.theme} onClose={close} testID={`${testID}-popover`}>
       {content({ ...item, close })}
     </AnchoredSurface>}
   </>;
 }
 
-function AnchoredSurface({ anchor, theme, onClose, testID, children, wide }: {
+function AnchoredSurface({ anchor, theme, onClose, testID, children }: {
   anchor: Anchor; theme: Props["theme"]; onClose(): void; testID: string; children: ReactNode;
-  wide?: boolean;
 }) {
   const opacity = useRef(new Animated.Value(1)).current;
   const { width, height } = useWindowDimensions();
-  const panelWidth = Math.min(wide ? 420 : 320, width - 16);
+  const panelWidth = Math.min(320, width - 16);
   const center = anchor.x + anchor.width / 2;
   const left = Math.max(8, Math.min(center - panelWidth / 2, width - panelWidth - 8));
   const above = anchor.y >= Math.min(180, height - anchor.y - anchor.height);

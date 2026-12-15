@@ -67,7 +67,7 @@ export function installInsightsPill(
         const content = (frame: PluginPopoverProps) => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />;
         if (entry) return <LivePill item={props} session={entry.session} content={content} />;
         return mobile && codex
-          ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content} wide>
+          ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content}>
             <Icon name="ChartNoAxesColumnIncreasing" size={pillIconSize} color={props.theme.colors.foregroundMuted} />
             <Text style={pillLabelStyle(props.theme)}>指标</Text>
           </Capsule>
@@ -91,7 +91,7 @@ export function installInsightsPill(
       const text = pillLabel(performance, mobile);
       const waiting = (snapshot.metrics.ttft.state === "loading" && !text.label) ||
         (connected && (account === undefined || account.state === "available"));
-      if (!mobile && !waiting && !text.label && used === undefined) return null;
+      if (!mobile && (waiting || (!text.label && used === undefined))) return null;
       const previousQuota = !connected || account?.state !== "enabled" || account.quota.state === "stale";
       const quota = used !== undefined ?
         `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
@@ -102,7 +102,7 @@ export function installInsightsPill(
       const graphic = waiting && used === undefined ? RunningRing :
         used === undefined ? "ChartNoAxesColumnIncreasing" : quotaIcon(used);
       const { foregroundMuted } = theme.colors;
-      return <Capsule item={item} testID="insights-static-pill" label={description} content={content} wide>
+      return <Capsule item={item} testID="insights-static-pill" label={description} content={mobile ? content : undefined}>
         <Icon icon={graphic} size={pillIconSize} color={foregroundMuted} />
         {text.label !== "" && <Text numberOfLines={1} style={pillLabelStyle(theme)}>{text.label}</Text>}
       </Capsule>;
