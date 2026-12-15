@@ -446,7 +446,6 @@ export function installCollaboration(
             ...parts.map(part => ({
               icon: <StatusMark mark={part.mark} colors={colors} />,
               text: part.count > 999 ? "999+" : String(part.count),
-              measureAs: "999+",
             })),
             ...(uncertain ? [{ icon: current?.refreshing && online
               ? <RunningRing color={colors.foregroundMuted} />

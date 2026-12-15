@@ -1,41 +1,10 @@
 import type { PluginComposerPillItemProps, PluginPopoverProps } from "@getpaseo/plugin/client";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { pillBody, pillIconSize, pillInlineChrome, pillLabelStyle } from "./pill-style.tsx";
+import { pillBody, pillIconSize, pillLabelStyle } from "./pill-style.tsx";
 
 type Props = PluginComposerPillItemProps;
 type Anchor = { x: number; y: number; width: number; height: number };
-type Group = { widths: Map<symbol, number>; listeners: Set<() => void> };
-const groups = new Map<string, Group>();
-
-function getGroup(key: string): Group {
-  let group = groups.get(key);
-  if (!group) {
-    group = { widths: new Map(), listeners: new Set() };
-    groups.set(key, group);
-  }
-  return group;
-}
-
-function usePillWidth(key: string) {
-  const [id] = useState(() => Symbol());
-  const group = getGroup(key);
-  const width = useSyncExternalStore(listener => {
-    group.listeners.add(listener);
-    return () => { group.listeners.delete(listener); };
-  }, () => Math.max(0, ...group.widths.values()));
-  useEffect(() => () => {
-    if (group.widths.delete(id)) for (const notify of group.listeners) notify();
-    if (group.widths.size === 0 && group.listeners.size === 0) groups.delete(key);
-  }, [group, id, key]);
-  return { width, measure(content: number) {
-    const measured = Math.ceil(content) + pillInlineChrome;
-    if (group.widths.get(id) === measured) return;
-    group.widths.set(id, measured);
-    for (const notify of group.listeners) notify();
-  } };
-}
-
 type Content = (frame: PluginPopoverProps) => ReactNode;
 type Part = { icon?: ReactNode; text?: string; measureAs?: string };
 const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 3 } as const;
@@ -50,7 +19,6 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress 
   const [anchor, setAnchor] = useState<Anchor>();
   const [active, setActive] = useState(false);
   const { width, height } = useWindowDimensions();
-  const sizing = usePillWidth(JSON.stringify([item.host.id, item.workspaceId, item.agentId]));
   function close() {
     opened.current = false;
     setAnchor(undefined);
@@ -77,23 +45,24 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress 
   }
 
   const textStyle = pillLabelStyle(item.theme);
+  const reserved = parts.some(part => part.measureAs !== undefined);
   const renderParts = (measuring: boolean) => parts.map(({ icon, text, measureAs }, index) =>
     <View key={index} style={row}>
       {measuring && icon ? <View style={{ width: pillIconSize, height: pillIconSize }} /> : icon}
       {text !== undefined && <Text numberOfLines={1} style={textStyle}>{measuring ? measureAs ?? text : text}</Text>}
     </View>);
-  // Reserve space for the outer shell; never insert that reserve between visible items.
+  // A sample only sizes the persistent metrics shell, not the visible row or neighboring pills.
   const body = <>
-    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-      onLayout={event => sizing.measure(event.nativeEvent.layout.width)} style={[row, { opacity: 0 }]}>
+    {reserved && <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+      style={[row, { opacity: 0 }]}>
       {renderParts(true)}
-    </View>
+    </View>}
     <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-      testID={`${testID}-contents`} style={[StyleSheet.absoluteFill, row, { justifyContent: "center" }]}>
+      testID={`${testID}-contents`} style={[row, reserved && StyleSheet.absoluteFill, { justifyContent: "center" }]}>
       {renderParts(false)}
     </View>
   </>;
-  const chrome = [pillBody(item.theme), { width: sizing.width || undefined, justifyContent: "center" as const }];
+  const chrome = pillBody(item.theme);
   if (!content) return <View testID={testID} accessible accessibilityLabel={label} style={chrome}>{body}</View>;
   return <>
     {restore?.(open)}
@@ -101,7 +70,7 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress 
       accessibilityLabel={label} accessibilityState={item.layout.compact ? undefined : { expanded: !!anchor }}
       onPress={() => { onPress?.(); open(); }} onHoverIn={() => setActive(true)} onHoverOut={() => setActive(false)}
       onFocus={() => setActive(true)} onBlur={() => setActive(false)}
-      style={({ pressed }) => [...chrome,
+      style={({ pressed }) => [chrome,
         (active || pressed || anchor) && { backgroundColor: item.theme.colors.surface2 }]}>
       {body}
     </Pressable>
