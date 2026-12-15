@@ -10,22 +10,22 @@ test("the mobile pill shows only latency and speed in order with accessible labe
   snapshot.metrics.tps = { state: "ready", value: 37.7 };
   assert.deepEqual(pillLabel(snapshot.metrics), {
     ttft: "4s",
-    tps: "37.7tps",
+    tps: "37.7 tok/s",
     title: "会话指标，首 token 耗时 4s，流式输出速率 37.7 tok/s",
   });
   snapshot.metrics.ttft = { state: "stale", value: 4000 };
-  assert.equal(pillLabel(snapshot.metrics).tps, "37.7tps");
+  assert.equal(pillLabel(snapshot.metrics).tps, "37.7 tok/s");
   assert.equal(pillLabel(snapshot.metrics).ttft, undefined);
 });
 
 test("one compact reading group retains the usual precision and abbreviates exceptional values", () => {
   for (const [ms, rate, ttft, tps] of [
-    [6700, 7.94, "6.7s", "7.94tps"],
-    [12800, 103.4, "12.8s", "103tps"],
-    [999, 0.0999, "999ms", "0.1tps"],
-    [999.8, 0.005, "1s", "<.01tps"],
-    [998900, 999.9, "999s", "1ktps"],
-    [1200100, 99900, "≥1ks", "≥1ktps"],
+    [6700, 7.94, "6.7s", "7.94 tok/s"],
+    [12800, 103.4, "12.8s", "103 tok/s"],
+    [999, 0.0999, "999ms", "0.1 tok/s"],
+    [999.8, 0.005, "1s", "<.01 tok/s"],
+    [998900, 999.9, "999s", "1k tok/s"],
+    [1200100, 99900, "≥1ks", "≥1k tok/s"],
   ] as const) {
     const label = pillLabel({ ttft: { state: "ready", value: ms }, tps: { state: "ready", value: rate } });
     assert.deepEqual([label.ttft, label.tps], [ttft, tps]);
@@ -34,7 +34,7 @@ test("one compact reading group retains the usual precision and abbreviates exce
   assert.match(pillLabel({ ttft: { state: "ready", value: 1200100 }, tps: { state: "ready", value: 99900 } }).title,
     /1200\.1s，流式输出速率 99900 tok\/s$/);
   assert.equal(pillReadingText({}, true), "指标");
-  assert.equal(pillReadingText({ tps: "0tps" }, true), "—\u2009|\u20090tps");
+  assert.equal(pillReadingText({ tps: "0 tok/s" }, true), "—\u2009|\u20090 tok/s");
 });
 
 test("quota icon distinguishes unavailable, empty, partial and full", () => {

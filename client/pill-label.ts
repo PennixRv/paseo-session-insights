@@ -2,7 +2,8 @@ import { formatMetric } from "../shared/format.ts";
 import { labels, type Metric } from "../shared/metrics.ts";
 
 const readingSeparator = "\u2009|\u2009";
-export const readingWidth = ["888ms", "88.8tps"].join(readingSeparator);
+const rateUnit = " tok/s";
+export const readingWidth = ["888ms", `88.8${rateUnit}`].join(readingSeparator);
 
 export function pillReadingText({ ttft, tps }: { ttft?: string; tps?: string }, prompt = false) {
   return prompt && ttft === undefined && tps === undefined ? "指标" :
@@ -18,12 +19,12 @@ function compactReading(id: "ttft" | "tps", value: string) {
     if (seconds >= 100) return `${Math.round(seconds)}s`;
     return value;
   }
-  const rate = value.replace(/ tok\/s$/, "");
-  if (rate === "<0.01") return "<.01tps";
+  const rate = value.slice(0, -rateUnit.length);
+  if (rate === "<0.01") return `<.01${rateUnit}`;
   const speed = Number(rate);
-  if (speed < 1) return `${Number(speed.toFixed(2))}tps`;
-  if (speed > 1000) return "≥1ktps";
-  return rate === "1000" ? "1ktps" : `${rate}tps`;
+  if (speed < 1) return `${Number(speed.toFixed(2))}${rateUnit}`;
+  if (speed > 1000) return `≥1k${rateUnit}`;
+  return rate === "1000" ? `1k${rateUnit}` : value;
 }
 
 export function pillLabel(performance?: { ttft?: Metric; tps?: Metric }) {

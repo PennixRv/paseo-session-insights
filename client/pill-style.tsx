@@ -6,7 +6,7 @@ type Theme = PluginHostProps["theme"];
 export const pillIconSize = 16;
 export function pillBody({ colors }: Theme) {
   return {
-    minHeight: 32, paddingHorizontal: 4, paddingVertical: 3, borderRadius: 15, flexShrink: 0,
+    minHeight: 32, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 15, flexShrink: 0,
     borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
     flexDirection: "row", alignItems: "center", justifyContent: "center",
   } as const;
