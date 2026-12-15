@@ -50,7 +50,8 @@ export default function contribute(server: PluginServerContext) {
       scope.root, 4000), scope.serverId, paseo.agents);
   });
   const readCollaboration = createCollaborationReader(delegateTarget, run, lifetime.signal);
-  server.handle(collaborationRpc, ({ kind, ...target }, { paseo }) => readCollaboration(paseo, target, kind));
+  server.handle(collaborationRpc, ({ kind, fresh, historyPage, ...target }, { paseo }) =>
+    readCollaboration(paseo, target, kind, fresh, historyPage));
   function projectProgress(root: string) {
     const existing = progress.get(root);
     const now = Date.now();
@@ -101,8 +102,8 @@ export default function contribute(server: PluginServerContext) {
     };
   };
   server.handle(insightsRpc, (target, { paseo }) => handler.read(target, selected => resolveSubject(paseo, selected), paseo));
-  server.handle(sessionInsightsRpc, async (target, { paseo }) =>
-    sessionSnapshot(await handler.read(target, selected => resolveSubject(paseo, selected), paseo, false)));
+  server.handle(sessionInsightsRpc, async ({ expectedThreadId, ...target }, { paseo }) =>
+    sessionSnapshot(await handler.read(target, selected => resolveSubject(paseo, selected), paseo, false, expectedThreadId)));
   return () => {
     lifetime.abort();
     handler.stop();

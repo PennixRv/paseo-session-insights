@@ -93,7 +93,9 @@ export type Target = z.infer<typeof targetSchema>;
 
 export const insightsRpc = defineRpc({ name: "insights.snapshot", input: targetSchema, output: legacySnapshotSchema });
 export const sessionInsightsRpc = defineRpc({
-  name: "insights.snapshot.v2", input: targetSchema, output: sessionSnapshotSchema,
+  name: "insights.snapshot.v2",
+  input: targetSchema.extend({ expectedThreadId: z.string().min(1).max(128).nullable().optional() }),
+  output: sessionSnapshotSchema,
 });
 
 export function sessionSnapshot(snapshot: Snapshot): SessionSnapshot {

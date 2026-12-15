@@ -1,4 +1,5 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, AppState, Platform, Text, View, type TextStyle } from "react-native";
 
@@ -68,11 +69,13 @@ export function RunningRing({ color, size = pillIconSize, singleArc = false }: {
   }, [moving]);
 
   const position = { position: "absolute", width: ringSize, height: ringSize } as const;
-  const arc = <View style={{ ...ring, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />;
+  const arc = singleArc ? <Icon name="LoaderCircle" size={pillIconSize} color={color} /> :
+    <View style={{ ...ring, borderColor: "transparent", borderTopColor: color, opacity: 0.9 }} />;
+  const frame = singleArc ? { position: "absolute", width: pillIconSize, height: pillIconSize } as const : position;
   return <View testID="insights-running-ring" style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
     {!singleArc && <View style={{ ...ring, borderColor: color, opacity: 0.3 }} />}
-    {rotation ? <Animated.View style={[position, moving && { transform: [{ rotate: rotation }] }]}>{arc}</Animated.View>
-      : <View ref={ref} style={position}>{arc}</View>}
+    {rotation ? <Animated.View style={[frame, moving && { transform: [{ rotate: rotation }] }]}>{arc}</Animated.View>
+      : <View ref={ref} style={frame}>{arc}</View>}
     {!singleArc && <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
   </View>;
 }

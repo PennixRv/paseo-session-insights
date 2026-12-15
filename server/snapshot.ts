@@ -23,7 +23,8 @@ export function createSnapshotHandler(readSources: ReadSources) {
     stop() {
       stopped = true;
     },
-    async read(target: Target, resolve: ResolveSubject, scope: object = resolve, includeTeamwork = true): Promise<Snapshot> {
+    async read(target: Target, resolve: ResolveSubject, scope: object = resolve, includeTeamwork = true,
+      expectedThreadId?: string | null): Promise<Snapshot> {
       if (stopped) return emptySnapshot("error");
       try {
         let state = scopes.get(scope);
@@ -39,7 +40,8 @@ export function createSnapshotHandler(readSources: ReadSources) {
           resolving.set(targetId, pending);
         }
         const initial = await pending;
-        if (!initial) return emptySnapshot("unlinked");
+        if (!initial || (expectedThreadId !== undefined && initial.threadId !== expectedThreadId))
+          return emptySnapshot("unlinked");
         if (stopped) return emptySnapshot("error");
         const initialBinding = key(initial);
         const id = `${includeTeamwork}:${initialBinding}`;

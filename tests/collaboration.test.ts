@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { observeCollaboration } from "../client/collaboration-state.ts";
-import { collaborationPill, delegationRowKey, selectedDelegationRow, teamworkPanelRows, teamworkRowText } from "../client/collaboration-presentation.ts";
+import { collaborationPill, delegationRowKey, newTeamworkFailures, selectedDelegationRow, teamworkPanelRows, teamworkRowText } from "../client/collaboration-presentation.ts";
 import { createCollaborationReader } from "../server/collaboration.ts";
 import { unavailableCollaboration } from "../shared/collaboration.ts";
 
@@ -21,7 +21,8 @@ test("terminal states never keep either activity pill on the rail; a new run res
   value.teamwork.counts.settled_failed = 1;
   assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
-  assert.deepEqual(collaborationPill("teamwork", value, false, false), { parts: [], uncertain: true });
+  assert.equal(collaborationPill("teamwork", value, false, true, true), null);
+  assert.equal(collaborationPill("teamwork", value, false, false), null);
   value.delegation.counts.running = 2;
   value.delegation.counts.reconciling = 1;
   value.delegation.counts.pending = 1;
@@ -39,20 +40,20 @@ test("terminal states never keep either activity pill on the rail; a new run res
     [["blocked", 1], ["review", 2], ["running", 3], ["reconciling", 1], ["pending", 1], ["idle", 3]]);
 });
 
-test("truncated history stays off the rail, but an incomplete observation stays visible", () => {
+test("history and empty or unverified reads never add an activity pill", () => {
   const value = unavailableCollaboration(start.thread);
   value.delegation.coverage = value.teamwork.coverage = "complete";
   value.delegation.more = value.teamwork.more = true;
   value.teamwork.counts.settled = 128;
   assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
-  assert.deepEqual(collaborationPill("teamwork", undefined, false, true), { parts: [], uncertain: true });
-  assert.deepEqual(collaborationPill("teamwork", undefined, true, true), { parts: [], uncertain: true });
-  assert.deepEqual(collaborationPill("teamwork", undefined, false, false), { parts: [], uncertain: true });
+  assert.equal(collaborationPill("teamwork", undefined, false, true), null);
+  assert.equal(collaborationPill("teamwork", undefined, true, true), null);
+  assert.equal(collaborationPill("teamwork", undefined, false, false), null);
   value.delegation.coverage = "partial";
-  assert.deepEqual(collaborationPill("delegation", value, false, true), { parts: [], uncertain: true });
+  assert.equal(collaborationPill("delegation", value, false, true), null);
   value.teamwork.coverage = "partial";
-  assert.deepEqual(collaborationPill("teamwork", value, false, true), { parts: [], uncertain: true });
+  assert.equal(collaborationPill("teamwork", value, false, true), null);
 });
 
 test("offline and stale readings never advertise cached counts as live work", () => {
@@ -71,13 +72,28 @@ test("offline and stale readings never advertise cached counts as live work", ()
 test("Teamwork rows display only the name and lifecycle", () => {
   const row = { scope: "project", project: "project", channel: "review", generation: "1", revision: 1,
     batch: "review", assignment: "组件审查", member: "reviewer", state: "awaiting_review" } as const;
-  assert.deepEqual(teamworkRowText(row), { title: "组件审查", status: "报告待审" });
+  assert.deepEqual(teamworkRowText(row), { title: "组件审查", status: "报告处理中" });
+  assert.equal(teamworkRowText({ ...row, report: "awaiting_review" }).status, "报告待审");
+  assert.equal(teamworkRowText({ ...row, state: "settled", report: "accepted" }).status, "报告已接受");
   assert.deepEqual(teamworkRowText({ ...row, assignment: null, member: null, state: "settling" }),
     { title: "review", status: "结算中" });
   const settled = { ...row, state: "settled" } as const;
   const failed = { ...row, state: "settled_failed" } as const;
   assert.deepEqual(teamworkPanelRows([row, settled, failed], false), [row]);
   assert.deepEqual(teamworkPanelRows([row, settled, failed], true), [settled, failed]);
+});
+
+test("a proven failure in a partial history is shown once, without replaying older failures", () => {
+  const row = { scope: "project", project: "project", channel: "review", generation: "1", revision: 1,
+    batch: "review", assignment: "组件审查", member: "reviewer", state: "settled_failed", endedAt: 25 } as const;
+  const old = { ...row, attempt: "old", endedAt: 10 };
+  const fresh = { ...row, attempt: "new" };
+  const seen = new Set<string>();
+  assert.deepEqual(newTeamworkFailures([old, fresh], 20, false, seen), [fresh]);
+  assert.deepEqual(newTeamworkFailures([old, fresh], 20, true, seen), []);
+  const other = { ...fresh, scope: "global" } as const;
+  assert.deepEqual(newTeamworkFailures([other], 20, false, seen), [other]);
+  assert.notEqual(teamworkRowText(fresh, [fresh, other]).title, teamworkRowText(other, [fresh, other]).title);
 });
 
 test("remount preserves only exact-binding activity counts until fresh settlement", async () => {
@@ -108,6 +124,54 @@ test("remount preserves only exact-binding activity counts until fresh settlemen
   close();
   reopened.dispose();
   other.dispose();
+});
+
+test("both rails stay quiet across zero, interrupted polls and reconnects, and only retire known activity on a complete zero", async () => {
+  for (const kind of ["delegation", "teamwork"] as const) {
+    const zero = unavailableCollaboration(start.thread);
+    zero.delegation.controller = "parent";
+    zero[kind].coverage = "complete";
+    const partial = structuredClone(zero);
+    partial[kind].coverage = "partial";
+    const active = structuredClone(zero);
+    active[kind].counts.running = 1;
+    const unavailable = unavailableCollaboration(start.thread);
+    const replies = [zero, partial, unavailable, zero, active, partial, unavailable, zero, partial, active];
+    const observer = observeCollaboration(start.thread, async () => replies.shift()!, 2000, `idle-regression-${kind}`, kind);
+    const rail = () => {
+      const reading = observer.get();
+      return collaborationPill(kind, reading.railFallback ?? reading.value,
+        Boolean(reading.stale || reading.railFallback), true, reading.refreshing);
+    };
+    const detach = observer.attach();
+    try {
+      for (let i = 0; i < 4; i++) {
+        const poll = observer.refresh();
+        assert.equal(rail(), null);
+        await poll;
+        assert.equal(rail(), null);
+      }
+      await observer.refresh();
+      assert.equal(rail()?.parts[0].count, 1);
+      await observer.refresh();
+      assert.equal(observer.get().value?.[kind].counts.running, 0);
+      assert.equal(rail()?.uncertain, true);
+      await observer.refresh();
+      assert.equal(rail()?.parts[0].count, 1);
+      await observer.refresh();
+      assert.equal(rail(), null);
+      observer.setForeground(false);
+      observer.setForeground(true);
+      assert.equal(rail(), null);
+      await observer.refresh();
+      assert.equal(rail(), null);
+      await observer.refresh();
+      assert.equal(rail()?.parts[0].count, 1);
+    } finally {
+      detach();
+      observer.dispose();
+    }
+  }
 });
 const delegation = {
   version: 2, owner: start.thread, serverId: start.serverId, controller: "parent-task", observedAt: 1, coverage: "complete", more: false,
@@ -162,6 +226,32 @@ test("an actionable delegation cannot survive a task switch within the same thre
   assert.equal(result.thread, start.thread);
   assert.equal(result.delegation.coverage, "unavailable");
   assert.deepEqual(result.delegation.rows, []);
+});
+
+test("rows without a conversation are withdrawn when the controller changes", async () => {
+  let reads = 0;
+  const read = createCollaborationReader(async () => start, async () => reads++ === 0
+    ? { ...delegation, rows: [{ ...delegation.rows[0], agentId: null, workspaceId: null }] }
+    : { ...delegation, controller: "new-task", rows: [] }, new AbortController().signal);
+  const result = await read(fakePaseo(() => attempt), target, "delegation");
+  assert.equal(result.delegation.controller, "new-task");
+  assert.deepEqual(result.delegation.rows, []);
+});
+
+test("an explicit action check does not share an earlier observation", async () => {
+  let release!: (value: unknown) => void;
+  const waiting = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  const read = createCollaborationReader(async () => start, async () => calls++ === 0
+    ? waiting : { ...delegation, controller: "new-task", rows: [] }, new AbortController().signal);
+  const paseo = fakePaseo(() => attempt);
+  const earlier = read(paseo, target, "delegation");
+  await Promise.resolve();
+  const current = await read(paseo, target, "delegation", true);
+  assert.equal(current.delegation.controller, "new-task");
+  assert.deepEqual(current.delegation.rows, []);
+  release(delegation);
+  assert.deepEqual((await earlier).delegation.rows, []);
 });
 
 test("a slow Paseo projection never holds a Teamwork read", async () => {

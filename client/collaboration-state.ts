@@ -1,4 +1,5 @@
 import { unavailableCollaboration, type Collaboration } from "../shared/collaboration.ts";
+import { collaborationPill } from "./collaboration-presentation.ts";
 
 const cacheKey = Symbol.for("paseo-session-insights/collaboration-activity/v1");
 const app = globalThis as typeof globalThis & { [cacheKey]?: Map<string, Collaboration> };
@@ -6,7 +7,7 @@ const recentActivity = app[cacheKey] ??= new Map<string, Collaboration>();
 
 export function observeCollaboration(thread: string, load: () => Promise<Collaboration>, interval = 5000,
   binding?: string, kind?: "delegation" | "teamwork") {
-  type Reading = { value?: Collaboration; stale: boolean; refreshing?: true };
+  type Reading = { value?: Collaboration; railFallback?: Collaboration; stale: boolean; refreshing?: true };
   const remembered = binding === undefined ? undefined : recentActivity.get(binding);
   let reading: Reading = remembered ? { value: remembered, stale: true, refreshing: true } : { stale: false };
   let pending: Promise<Reading> | undefined;
@@ -36,22 +37,31 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
         if (binding !== undefined) recentActivity.delete(binding);
         set({ value: unavailableCollaboration(thread), stale: true });
       } else if (kind && value[kind].coverage === "unavailable" &&
-          !(kind === "delegation" && value.delegation.controller !== reading.value?.delegation.controller)) {
-        set({ value: reading.value ?? value, stale: true });
+          !(kind === "delegation" && value.delegation.controller !== null &&
+            value.delegation.controller !== reading.value?.delegation.controller)) {
+        set({ value: reading.value ?? value, railFallback: reading.railFallback, stale: true });
       } else {
+        const previous = reading.railFallback ?? reading.value;
+        // A partial empty read cannot settle an active rail; keep the panel on the new read.
+        const railFallback = kind && value[kind].coverage === "partial" &&
+          (kind !== "delegation" || value.delegation.controller === previous?.delegation.controller) &&
+          !collaborationPill(kind, value, false, true) && collaborationPill(kind, previous, false, true)
+          ? previous : undefined;
         if (binding !== undefined) {
           recentActivity.delete(binding);
           // Only counts survive a remount; never restore a conversation address or history row.
+          const railValue = railFallback ?? value;
           recentActivity.set(binding, {
-            ...value, delegation: { ...value.delegation, rows: [] }, teamwork: { ...value.teamwork, rows: [], history: undefined },
+            ...railValue, delegation: { ...railValue.delegation, rows: [] }, teamwork: { ...railValue.teamwork, rows: [], history: undefined },
           });
           if (recentActivity.size > 128) recentActivity.delete(recentActivity.keys().next().value!);
         }
-        set({ value, stale: false });
+        set({ value, railFallback, stale: false });
       }
       return reading;
     }).catch(() => {
-      if (!disposed && generation === expected) set({ value: reading.value ?? unavailableCollaboration(thread), stale: true });
+      if (!disposed && generation === expected)
+        set({ value: reading.value ?? unavailableCollaboration(thread), railFallback: reading.railFallback, stale: true });
       return { stale: true };
     }).finally(() => {
       if (pending === request) {
@@ -75,7 +85,7 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
     generation++;
     resumePending = false;
     clearTimeout(timer);
-    set({ value: reading.value, stale: true, ...(reading.value ? { refreshing: true } : {}) });
+    set({ ...reading, stale: true, ...(reading.value ? { refreshing: true } : {}) });
   }
   return {
     get: () => reading,

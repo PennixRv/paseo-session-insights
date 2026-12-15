@@ -10,4 +10,7 @@ test("centers on the trigger, clamps the edges and opens toward available height
   const edge = placePillPanel({ ...anchor, x: 286, y: 24 }, 320, 720);
   assert.equal(edge.left + edge.width, 312);
   assert.equal("top" in edge && edge.top, 60);
+  const compact = placePillPanel({ ...anchor, x: 120 }, 320, 720, 280);
+  assert.equal(compact.width, 280);
+  assert.equal(compact.left + compact.width / 2, 160);
 });

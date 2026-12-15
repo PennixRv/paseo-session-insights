@@ -21,6 +21,9 @@ test("session metrics v2 have no Teamwork fields; old readers retain their origi
   assert.deepEqual(requests, [true, false]);
   assert.deepEqual(Object.keys(snapshotSchema.parse(legacy).metrics), [...metricIds]);
   assert.deepEqual(Object.keys(sessionSnapshotSchema.parse(current).metrics), [...sessionMetricIds]);
+  const mismatch = await handler.read(target, resolve, resolve, false, "previous-thread");
+  assert.equal(mismatch.metrics.input.state, "unlinked");
+  assert.deepEqual(requests, [true, false]);
 });
 
 function deferred<T>() {
@@ -28,6 +31,26 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+test("success in one metric cannot erase or extend another metric's last reliable value", async () => {
+  let now = 1_000;
+  const initial = fixtureSnapshot(now);
+  const next = fixtureSnapshot(now);
+  next.metrics.cost = { state: "error" };
+  let response = initial;
+  const session = createSession(async () => sessionSnapshot(response), () => now);
+  await session.refresh();
+  response = next;
+  for (now of [8_000, 16_000, 24_000]) {
+    await session.refresh();
+    assert.deepEqual(session.current().metrics.cost, { ...initial.metrics.cost, state: "stale" });
+    assert.equal(session.current().metrics.input.state, "ready");
+  }
+  now = 31_001;
+  await session.refresh();
+  assert.deepEqual(session.current().metrics.cost, { state: "error" });
+  session.dispose();
+});
 
 test("both surfaces keep the same 16 metrics, units and groups", () => {
   const fixture = snapshotSchema.parse(fixtureSnapshot(100));

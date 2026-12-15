@@ -151,7 +151,9 @@ export default function contribute(client: PluginClientContext) {
     }
     remove(agent.id);
     const target = { workspaceId: agent.workspaceId, agentId: agent.id };
-    const session = createSession(() => client.rpc(sessionInsightsRpc, target), Date.now, binding);
+    const session = createSession(() => client.rpc(sessionInsightsRpc, {
+      ...target, expectedThreadId: entries.get(agent.id)?.runtimeId ?? null,
+    }), Date.now, binding);
     session.setRunning(running);
     const entry = { ...target, serverId, session, runtimeId };
     entries.set(agent.id, entry);

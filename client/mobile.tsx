@@ -100,8 +100,8 @@ export function installInsightsPill(
       const previousPerformance = performance && (!connected ||
         (performance.ttft && performance.ttft !== snapshot.metrics.ttft) ||
         (performance.tps && performance.tps !== snapshot.metrics.tps));
-      const description = `${text.title}${previousPerformance ? "（上次读取）" : ""}，${quota}`;
-      const graphic = waiting && used === undefined ? RunningRing :
+      const description = `${text.title}${previousPerformance ? "（上次读取）" : ""}，${waiting ? "正在读取指标，" : ""}${quota}`;
+      const graphic = mobile && waiting && used === undefined ? RunningRing :
         used === undefined ? "ChartNoAxesColumnIncreasing" : quotaIcon(used);
       const { foregroundMuted } = theme.colors;
       return <Capsule item={item} testID="insights-static-pill" label={description} content={mobile ? content : undefined} parts={[{

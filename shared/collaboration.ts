@@ -20,12 +20,14 @@ const teamworkRow = z.object({
     attempt: id.optional(),
     report: z.enum(["missing", "invalid", "awaiting_review", "accepted", "unknown"]).optional(),
     failure: z.enum(["capacity", "transport", "rate_limit", "unavailable", "policy", "permission", "unknown"]).optional(),
+    endedAt: stamp.optional(),
 });
 export const teamworkSource = z.object({
   version: z.literal(2), owner: id, observedAt: stamp, coverage: z.enum(["complete", "partial"]),
   counts: teamworkCounts, more: z.boolean(),
   rows: z.array(teamworkRow).max(128),
   history: z.array(teamworkRow).max(128).optional(),
+  historyMore: z.boolean().optional(),
 });
 export const delegationSourceRow = delegationRow.extend({
   childId: id, control: binding, binding, serverId: id.nullable(), reconciling: z.boolean(),
@@ -54,6 +56,8 @@ export type TeamworkActivityRow = Collaboration["teamwork"]["rows"][number];
 export const collaborationRpc = defineRpc({
   name: "collaboration.activity", input: targetSchema.extend({
     kind: z.enum(["delegation", "teamwork"]).optional(),
+    fresh: z.literal(true).optional(),
+    historyPage: z.number().int().min(1).max(10_000).optional(),
   }), output: collaborationOutput,
 });
 

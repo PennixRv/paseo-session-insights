@@ -48,6 +48,26 @@ test("a cold refresh waits for a pending status check then publishes the full sn
   assert.equal(view.snapshot(), account);
 });
 
+test("a partial refresh preserves only still-trusted slots for the same account", async () => {
+  let now = 100;
+  const binding = "a".repeat(64);
+  const partial = { ...account, binding, today: { state: "rate-limited" } } satisfies AccountSnapshot;
+  let next: AccountSnapshot = { ...account, binding };
+  const view = createAccountCache(() => now).attach(async only => only ? { state: "available", binding } : next);
+  await view.refresh(false);
+  now += 60_000;
+  next = partial;
+  const retained = await view.refresh(false);
+  assert(retained?.state === "enabled");
+  assert.deepEqual(retained.today, { state: "stale", data: account.today.data });
+  assert.equal(retained.quota, partial.quota);
+  now += 60_000;
+  const expired = await view.refresh(false);
+  assert(expired?.state === "enabled");
+  assert.deepEqual(expired.today, partial.today);
+  view.dispose();
+});
+
 test("the first frame on another verified daemon shows the same account during refresh", async () => {
   let now = 100;
   const cache = createAccountCache(() => now);

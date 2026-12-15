@@ -23,12 +23,16 @@ export function metricFontSize(theme: Theme) {
   return theme.fontSize?.base ?? 14;
 }
 
-function metricHeadingColor({ colors }: Theme) {
-  const hex = colors.surface0.slice(1);
+export function isLightSurface(color: string) {
+  const hex = color.slice(1);
   const rgb = hex.length === 3 ? hex.replace(/./g, digit => digit + digit) : hex.slice(0, 6);
   const [red, green, blue] = [0, 2, 4].map(start => Number.parseInt(rgb.slice(start, start + 2), 16));
   // The plugin theme exposes surface colors, but not its light/dark mode.
-  return red * 0.299 + green * 0.587 + blue * 0.114 >= 128 ? "#000000" : colors.foreground;
+  return red * 0.299 + green * 0.587 + blue * 0.114 >= 128;
+}
+
+function metricHeadingColor({ colors }: Theme) {
+  return isLightSurface(colors.surface0) ? "#000000" : colors.foreground;
 }
 
 export function MetricRow({ children }: { children: ReactNode }) {

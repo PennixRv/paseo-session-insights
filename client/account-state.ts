@@ -3,6 +3,8 @@ import type { AccountSnapshot } from "../shared/account.ts";
 const refreshMs = 60_000;
 const retainMs = 2 * refreshMs;
 type Enabled = Extract<AccountSnapshot, { state: "enabled" }>;
+const slots = ["quota", "subscription", "today", "week", "month"] as const;
+type Slot = typeof slots[number];
 type Read = (statusOnly: boolean) => Promise<AccountSnapshot>;
 type Reading = {
   value?: AccountSnapshot;
@@ -10,6 +12,7 @@ type Reading = {
   observedAt: number;
   showAccount: boolean;
   members: number;
+  slotAt?: Partial<Record<Slot, number>>;
   pending?: Promise<void>;
 };
 const available: AccountSnapshot = { state: "available" };
@@ -95,13 +98,43 @@ export function createAccountCache(clock = Date.now) {
           reading.value = undefined;
           reading.observedAt = -Infinity;
         }
+        const canRetain = binding !== undefined && binding === nextBinding;
         rebind(nextBinding);
         verifiedAt = now;
         if (next.state === "available") {
           if (local.value?.state !== "error" && reading.value?.state !== "enabled") local.value = available;
         } else if (next.state !== "enabled" || reading.value?.state !== "forbidden" ||
             now >= reading.checkedAt + refreshMs) {
-          reading.value = next;
+          const previous = reading.value;
+          const timestamps = reading.slotAt;
+          if (next.state === "enabled") {
+            const fresh: Partial<Record<Slot, number>> = {};
+            function retain<K extends Slot>(key: K) {
+              const value = next.state === "enabled" ? next[key] : undefined;
+              if (value?.data !== undefined) {
+                if (value.state === "ready") fresh[key] = now;
+                return value;
+              }
+              const prior = previous?.state === "enabled" ? previous[key] : undefined;
+              const at = timestamps?.[key];
+              const usage = key === "today" || key === "week" || key === "month";
+              if (canRetain && value && value.state !== "ready" && prior?.data !== undefined &&
+                  at !== undefined && now < at + retainMs &&
+                  (!usage || shanghaiDay.format(at) === shanghaiDay.format(now))) {
+                fresh[key] = at;
+                return { ...prior, state: "stale" as const };
+              }
+              return value;
+            }
+            const quota = retain("quota")!, subscription = retain("subscription")!;
+            const today = retain("today")!, week = retain("week")!, month = retain("month");
+            reading.value = quota === next.quota && subscription === next.subscription && today === next.today &&
+              week === next.week && month === next.month ? next : { ...next, quota, subscription, today, week, month };
+            reading.slotAt = fresh;
+          } else {
+            reading.value = next;
+            reading.slotAt = undefined;
+          }
           failedAt = -Infinity;
           reading.checkedAt = now;
           reading.observedAt = next.state === "enabled" ? now : -Infinity;

@@ -64,7 +64,7 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
   const snapshot = reading?.state === "enabled" ? reading : undefined;
   const state = reading?.state;
   const waiting = state === "missing-key" ? "尚未配置 CPA 只读凭据" : state === "forbidden" ? "CPA 拒绝读取" :
-    state === "error" ? "暂时无法读取账号指标" : null;
+    state === "error" ? "暂时无法读取账号指标" : state === undefined || state === "available" ? "正在读取账号指标…" : null;
   const showDetails = !!snapshot || reserveLayout || state === "error" || state === "available" || state === undefined;
   const window = snapshot?.quota.data?.window;
   const cards = snapshot?.quota.data?.cards;

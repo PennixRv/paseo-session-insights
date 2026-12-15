@@ -29,8 +29,8 @@ export const delegationStages: Record<DelegationActivityRow["stage"], StagePrese
 };
 
 export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentation> = {
-  needs_reconciliation: { label: "待核销", mark: "blocked" },
-  awaiting_review: { label: "报告待审", mark: "review" },
+  needs_reconciliation: { label: "需恢复", mark: "blocked" },
+  awaiting_review: { label: "等待或审查报告", mark: "review" },
   running: { label: "执行中", mark: "running" },
   settling: { label: "结算中", mark: "reconciling" },
   queued: { label: "排队", mark: "pending" },
@@ -42,18 +42,42 @@ export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentat
 export function teamworkRowText(row: TeamworkActivityRow, neighbors: readonly TeamworkActivityRow[] = []) {
   const titleOf = (value: TeamworkActivityRow) => value.assignment ?? value.member ?? value.batch ?? value.channel;
   const title = titleOf(row);
-  const duplicate = neighbors.filter(other => titleOf(other) === title).length > 1;
+  const peers = neighbors.filter(other => titleOf(other) === title);
+  const suffixes = (value: TeamworkActivityRow) =>
+    [value.batch ?? value.channel,
+      `${value.channel} / ${value.batch ?? value.member ?? value.channel}`,
+      `${value.scope} / ${value.project} / ${value.channel} / ${value.batch ?? value.member ?? value.channel}`,
+      `${value.scope} / ${value.project} / ${value.channel} / ${value.generation} / ${value.batch ?? ""} / ${value.assignment ?? ""} / ${value.member ?? ""}`];
+  const suffix = peers.length > 1
+    ? suffixes(row).find((label, index) => peers.filter(peer => suffixes(peer)[index] === label).length === 1)
+    : undefined;
   const report = row.report === "missing" ? "未交报告" : row.report === "invalid" ? "报告不合格" : undefined;
   const reason = row.failure === "policy" ? "提供方拒绝" : row.failure === "rate_limit" ? "提供方限流"
-    : row.failure === "unavailable" ? "提供方暂不可用" : row.failure === "permission" ? "权限受限" : undefined;
+    : row.failure === "unavailable" ? "提供方暂不可用" : row.failure === "permission" ? "权限受限"
+    : row.failure === "transport" ? "连接中断" : row.failure === "capacity" ? "容量不足"
+    : row.failure === "unknown" ? "原因未核实" : undefined;
+  const lifecycle = row.state === "awaiting_review"
+    ? row.report === "awaiting_review" ? "报告待审" : "报告处理中"
+    : row.report === "accepted" ? "报告已接受" : teamworkStages[row.state].label;
   return {
-    title: duplicate ? `${title} · ${row.batch ?? row.channel}` : title,
-    status: [teamworkStages[row.state].label, report, reason].filter(Boolean).join(" · "),
+    title: suffix ? `${title} · ${suffix}` : title,
+    status: [lifecycle, report, reason].filter(Boolean).join(" · "),
   };
 }
 
 export function teamworkPanelRows(rows: readonly TeamworkActivityRow[], history: boolean) {
   return rows.filter(row => Boolean(teamworkStages[row.state].terminal) === history);
+}
+
+export function newTeamworkFailures(rows: readonly TeamworkActivityRow[], since: number, complete: boolean,
+  seen: Set<string>) {
+  return rows.filter(row => {
+    if (row.state !== "settled_failed" || !row.attempt || (row.endedAt === undefined && !complete)) return false;
+    const key = JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch, row.assignment, row.attempt]);
+    const fresh = !seen.has(key) && (row.endedAt === undefined || row.endedAt >= since);
+    seen.add(key);
+    return fresh;
+  });
 }
 
 function activeSegments<S extends string>(stages: Record<S, StagePresentation>, counts?: Record<S, number>) {
@@ -67,12 +91,11 @@ function activeSegments<S extends string>(stages: Record<S, StagePresentation>, 
 
 export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean, refreshing = false) {
   const view = value?.[kind];
-  if (!view) return { parts: [], uncertain: true };
+  if (!view) return null;
   const parts = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
-  // Both producers include the active inventory before limiting the history shown in the panel.
-  const uncertain = view.coverage !== "complete";
-  if (!parts.length && !uncertain && !stale && online && !refreshing) return null;
-  return { parts, uncertain: uncertain || stale || !online || refreshing };
+  // Readiness and transport errors belong in the panel unless there is activity to annotate.
+  if (!parts.length) return null;
+  return { parts, uncertain: view.coverage !== "complete" || stale || !online || refreshing };
 }
