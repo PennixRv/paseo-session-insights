@@ -1,7 +1,7 @@
 import { useAgent, useComposers, useWorkspace, type PluginClientContext, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { AccountMetrics, useAccount } from "./client/account.tsx";
 import { accountCache } from "./client/account-state.ts";
 import { copyFocusedSessionId, findFocusedAgent, sameTarget, type SessionBinding } from "./client/focus.ts";
@@ -11,7 +11,7 @@ import { createSession, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
 import { sessionInsightsRpc } from "./shared/metrics.ts";
 import { accountRpc } from "./shared/account.ts";
-import { MetricDivider, metricBottom, metricInset, metricSection } from "./client/metric-grid.tsx";
+import { MetricDivider, MetricText, metricInset, metricSection, useMetricGrid } from "./client/metric-grid.tsx";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
@@ -35,6 +35,7 @@ export default function contribute(client: PluginClientContext) {
   const collaboration = installCollaboration(client, id => entries.get(id), subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
+    const { narrow, onLayout } = useMetricGrid(props.theme);
     const showAccount = useSyncExternalStore(accountView.subscribe, () => accountView.showAccount);
     const compact = props.layout.compact || props.layout.platform !== "web";
     const toast = useToast();
@@ -49,8 +50,7 @@ export default function contribute(client: PluginClientContext) {
     const compactPair = compact && enabled;
     const accountVisible = compact ? compactPair && showAccount : enabled;
     if (!hasSession && !enabled && !accountVisible) return null;
-    const dividerStyle = { height: 1, backgroundColor: props.theme.colors.foreground, opacity: 0.26 };
-    const topDivider = <View testID="insights-top-divider" style={dividerStyle} />;
+    const topDivider = <MetricDivider theme={props.theme} testID="insights-top-divider" />;
     const sessionVisible = !compact || !accountVisible;
     const switcher = (fromAccount: boolean) => compactPair && <Pressable testID="insights-account-toggle"
       accessibilityRole="button" accessibilityLabel={fromAccount ? "切换到会话指标" : "切换到账号指标"}
@@ -59,9 +59,9 @@ export default function contribute(client: PluginClientContext) {
       <Icon name="ArrowLeftRight" size={18} color={props.theme.colors.accent} />
     </Pressable>;
     const accountPanel = (accountVisible || compactPair) &&
-      <AccountMetrics {...props} reading={account} reserveLayout={compactPair} headerAccessory={switcher(true)} />;
+      <AccountMetrics {...props} reading={account} narrow={narrow} reserveLayout={compactPair} headerAccessory={switcher(true)} />;
     const sessionPanel = hasSession ? <SidebarMetrics key={agent.ref.key} {...props} title={workspaceName}
-      session={entry.session} visible={sessionVisible}
+      session={entry.session} narrow={narrow} visible={sessionVisible}
       copySessionId={props.layout.platform === "web" && entry.runtimeId ? () => {
         void copyFocusedSessionId(entry, () => focusedEntry(props.host.id), copyText).then(result => {
           if (result === "copied") toast.show("已复制会话 ID");
@@ -71,7 +71,7 @@ export default function contribute(client: PluginClientContext) {
       headerAccessory={switcher(false)} />
       : compactPair && <View style={{
         flexDirection: "row", minHeight: 58, alignItems: "center", justifyContent: "space-between" }}>
-        <Text style={{ color: props.theme.colors.foregroundMuted, fontSize: 14 }}>没有当前会话</Text>
+        <MetricText theme={props.theme}>没有当前会话</MetricText>
         {switcher(false)}
       </View>;
     if (compactPair) {
@@ -84,9 +84,9 @@ export default function contribute(client: PluginClientContext) {
           {content}
         </View>
       );
-      return <View>
+      return <View style={{ marginHorizontal: metricInset }}>
         {topDivider}
-        <View style={{ paddingHorizontal: metricInset, paddingTop: metricSection, paddingBottom: metricBottom }}>
+        <View onLayout={onLayout} style={{ paddingTop: metricSection }}>
           <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
             {panel(accountVisible, false, accountPanel)}
             {panel(sessionVisible, true, sessionPanel)}
@@ -94,9 +94,9 @@ export default function contribute(client: PluginClientContext) {
         </View>
       </View>;
     }
-    return <View>
+    return <View style={{ marginHorizontal: metricInset }}>
       {topDivider}
-      <View style={{ paddingHorizontal: metricInset, paddingTop: metricSection, paddingBottom: metricBottom, gap: metricSection }}>
+      <View onLayout={onLayout} style={{ paddingTop: metricSection, gap: metricSection }}>
         {accountPanel}
         {accountVisible && hasSession && <MetricDivider theme={props.theme} />}
         {sessionPanel}

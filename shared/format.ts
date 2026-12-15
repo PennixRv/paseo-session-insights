@@ -6,14 +6,16 @@ export const stateLabels: Record<Metric["state"], string> = {
   ready: "", partial: "部分覆盖", stale: "已过期",
 };
 
+const accountDate = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit" });
+const accountClock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const tokenMillions = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 export function formatAccountTime(value: number | string | null | undefined): string {
   if (value == null) return "—";
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(5).replace("-", "/");
   const time = new Date(typeof value === "number" ? value * 1000 : value);
   if (!Number.isFinite(time.getTime())) return "—";
-  const date = time.toLocaleDateString("en-US", { month: "2-digit", day: "2-digit" });
-  const hours = time.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return `${date} ${hours}`;
+  return `${accountDate.format(time)} ${accountClock.format(time)}`;
 }
 
 function compact(value: number): string {
@@ -41,7 +43,7 @@ export function formatMetric(id: MetricId, metric: Metric, summary = false): str
   if (id === "input" || id === "output" || id === "cachedInput") {
     const millions = value / 1e6;
     if (value > 0 && millions < 0.005) return summary ? "<0.01M" : `${value.toLocaleString("en-US")} tokens`;
-    return `${millions.toFixed(2)}M`;
+    return `${tokenMillions.format(millions)}M`;
   }
   if (id === "cache") {
     if (value > 0 && value < 0.005) return "<0.01%";

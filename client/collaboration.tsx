@@ -3,12 +3,14 @@ import {
 } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, AppState, Easing, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
+import { AccessibilityInfo, AppState, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
 import { collaborationPill, delegationRowKey as dKey, delegationStages, selectedDelegationRow, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
+import { pillIconSize, pillLabelStyle, RunningRing } from "./pill-style.tsx";
+import { Capsule } from "./pill.tsx";
 
 const names = { delegation: "并行委派", teamwork: "Teamwork" };
 const icons = { delegation: "Workflow", teamwork: "UsersRound" } as const;
@@ -19,9 +21,8 @@ const quiet = () => () => {};
 const unset = () => undefined;
 
 type Colors = PluginHostProps["theme"]["colors"];
-const marks: Record<CollaborationMark, { name: string; color: keyof Colors }> = {
+const marks: Record<Exclude<CollaborationMark, "running">, { name: string; color: keyof Colors }> = {
   blocked: { name: "CircleAlert", color: "statusWarning" },
-  running: { name: "LoaderCircle", color: "accent" },
   review: { name: "ClipboardCheck", color: "accent" },
   reconciling: { name: "Hourglass", color: "foregroundMuted" },
   pending: { name: "CircleDashed", color: "foregroundMuted" },
@@ -31,33 +32,11 @@ const marks: Record<CollaborationMark, { name: string; color: keyof Colors }> = 
   failed: { name: "CircleX", color: "statusDanger" },
 };
 
-function RunningMark({ color }: { color: string }) {
-  const [angle] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const motion = Animated.loop(Animated.timing(angle, {
-      toValue: 1, duration: 1500, easing: Easing.linear, useNativeDriver: true, isInteraction: false,
-    }));
-    let mounted = true;
-    function setReduced(reduced: boolean) {
-      if (!mounted) return;
-      motion.stop();
-      angle.setValue(0);
-      if (!reduced) motion.start();
-    }
-    void AccessibilityInfo.isReduceMotionEnabled().then(setReduced).catch(() => {});
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduced);
-    return () => { mounted = false; subscription.remove(); motion.stop(); };
-  }, [angle]);
-  return <Animated.View style={{ transform: [{ rotate: angle.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }}>
-    <Icon name={marks.running.name} size={14} color={color} />
-  </Animated.View>;
-}
-
 function StatusMark({ mark, colors }: { mark: CollaborationMark; colors: Colors }) {
-  const icon = marks[mark];
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-    style={{ width: 14, height: 14, alignItems: "center", justifyContent: "center" }}>
-    {mark === "running" ? <RunningMark color={colors[icon.color]} /> : <Icon name={icon.name} size={14} color={colors[icon.color]} />}
+    style={{ width: pillIconSize, height: pillIconSize, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+    {mark === "running" ? <RunningRing color={colors.accent} /> :
+      <Icon name={marks[mark].name} size={pillIconSize} color={colors[marks[mark].color]} />}
   </View>;
 }
 
@@ -294,13 +273,14 @@ export function installCollaboration(
 
     const messageStyle = { color: colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 14 };
     const titleStyle = { color: colors.foreground, fontSize: theme.fontSize?.base ?? 15 };
+    const statusTextStyle = { ...titleStyle, color: colors.foregroundMuted };
     const itemHeight = layout.compact ? 44 : 32;
     const rowStyle = { minHeight: itemHeight, paddingHorizontal: 8, paddingVertical: layout.compact ? 8 : 4,
       flexDirection: "row" as const, alignItems: "center" as const, gap: 8, borderRadius: 6 };
     const action = (label: string, onPress: () => void, icon?: string) =>
       <TrackButton label={label} onPress={onPress} highlight={colors.surface2}
         style={{ minWidth: itemHeight, minHeight: itemHeight, paddingHorizontal: 8, justifyContent: "center", alignItems: "center", borderRadius: 6 }}>
-        {icon ? <Icon name={icon} size={16} color={colors.foregroundMuted} /> : <Text style={messageStyle}>{label}</Text>}
+        {icon ? <Icon name={icon} size={pillIconSize} color={colors.foregroundMuted} /> : <Text style={messageStyle}>{label}</Text>}
       </TrackButton>;
 
     function existingTab(id: string, workspaceId: string) {
@@ -367,9 +347,8 @@ export function installCollaboration(
               onPress={() => { void open(row); }} testID="delegation-activity-row" busy={opening === key}
               highlight={colors.surface2} style={[rowStyle, { flex: 1 }]}>
               <StatusMark mark={opening === key ? "running" : status.mark} colors={colors} />
-              <Text numberOfLines={1} style={[titleStyle, { flex: 1 }]}>
-                {row.title}<Text style={messageStyle}> · {details}</Text>
-              </Text>
+              <Text numberOfLines={1} style={[titleStyle, { flexShrink: 1, minWidth: 0 }]}>{row.title}</Text>
+              <Text numberOfLines={1} style={[statusTextStyle, { flexShrink: 1 }]}>· {details}</Text>
             </TrackButton>
             {canOpenChat && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
           </View>;
@@ -378,9 +357,8 @@ export function installCollaboration(
           return <View key={tKey(row)} testID="teamwork-activity-row" style={rowStyle} accessible
             accessibilityLabel={`${title}，${status}`}>
             <StatusMark mark={teamworkStages[row.state].mark} colors={colors} />
-            <Text numberOfLines={1} style={[titleStyle, { flex: 1 }]}>
-              {title}<Text style={messageStyle}> · {status}</Text>
-            </Text>
+            <Text numberOfLines={1} style={[titleStyle, { flexShrink: 1, minWidth: 0 }]}>{title}</Text>
+            <Text numberOfLines={1} style={statusTextStyle}>· {status}</Text>
           </View>;
         })}
         {props.historyPage && closed > 0 && <TrackButton label={history ? "查看未结活动" : `查看已结束（${closed}）`}
@@ -434,6 +412,7 @@ export function installCollaboration(
       id: kind === "delegation" ? "delegation-activity" : "teamwork-activity",
       title: names[kind],
       Component: props => {
+        const returnPosition = useRef<ActivityPosition | undefined>(undefined);
         const visible = useWorkspaceLayout(props.workspaceId, state => {
           const tabs = state.tabs.filter(tab => tab.panelId === "paseo/agent" && tab.params.agentId === props.agentId);
           return !tabs.length || tabs.some(tab => props.layout.compact ? state.focusedTabId === tab.id :
@@ -446,8 +425,12 @@ export function installCollaboration(
         const { parts, uncertain } = presentation;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
           uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
-        function openActivity(position?: ActivityPosition) {
-          props.openPopover(frame => <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
+        return <Capsule item={props} testID={`${kind}-pill`} label={label}
+          restore={canRestoreActivity && kind === "delegation" && props.layout.compact ? open =>
+            <RestoreActivity entry={entry} open={position => { returnPosition.current = position; open(); }} /> : undefined}
+          content={frame => {
+            const position = returnPosition.current;
+            return <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
             kind={kind} position={position}
             openCompactChat={kind === "delegation" && frame.layout.compact && typeof frame.openScreen === "function"
               ? openCompactConversation(frame.openScreen, props, entry) : undefined}
@@ -455,30 +438,20 @@ export function installCollaboration(
               frame.close();
               frame.openScreen({ screenId, params: { controllerAgent: props.agentId, workspaceId: props.workspaceId,
                 row: dKey(row), controller } });
-            }} />);
-        }
-        return <>
-          {canRestoreActivity && kind === "delegation" && props.layout.compact && <RestoreActivity entry={entry} open={openActivity} />}
-          {/* The public ComposerPill clips its icon slot; each state needs its own icon and count. */}
-          <TrackButton testID={`${kind}-pill`} label={label} highlight={colors.surface2} onPress={() => openActivity()}
-            style={{ minHeight: 32, flexDirection: "row", alignItems: "center",
-              paddingHorizontal: 12, paddingVertical: 4, borderRadius: 16, borderWidth: 1, borderColor: colors.border,
-              backgroundColor: colors.surface1 }}>
-            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Icon name={icons[kind]} size={14} color={colors.foregroundMuted} />
+            }} />;
+          }}
+          onPress={() => { returnPosition.current = undefined; }}>
+              <Icon name={icons[kind]} size={pillIconSize} color={colors.foregroundMuted} />
               {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                 <StatusMark mark={part.mark} colors={colors} />
-                <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: props.theme.fontSize?.sm ?? 13, fontVariant: ["tabular-nums"] }}>
+                <Text numberOfLines={1} style={pillLabelStyle(props.theme)}>
                   {part.count > 999 ? "999+" : part.count}
                 </Text>
               </View>)}
               {uncertain && (current?.refreshing && online
-                ? <RunningMark color={colors.foregroundMuted} />
-                : <Icon name="CircleHelp" size={14} color={colors.foregroundMuted} />)}
-            </View>
-          </TrackButton>
-        </>;
+                ? <RunningRing color={colors.foregroundMuted} />
+                : <Icon name="CircleHelp" size={pillIconSize} color={colors.foregroundMuted} />)}
+        </Capsule>;
       },
     })) : undefined;
 

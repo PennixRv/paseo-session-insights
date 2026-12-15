@@ -41,10 +41,10 @@ test("both surfaces keep the same 16 metrics, units and groups", () => {
   assert.equal(formatMetric("tps", fixture.metrics.tps), "46 tok/s");
 });
 
-test("account times use one local format and preserve date-only precision", () => {
-  const time = new Date(2026, 11, 18, 9, 5);
-  assert.equal(formatAccountTime(time.toISOString()), "12/18 09:05");
-  assert.equal(formatAccountTime(time.getTime() / 1000), "12/18 09:05");
+test("account times use Shanghai dates across midnight and preserve date-only precision", () => {
+  const time = Date.parse("2026-12-17T16:05:00Z");
+  assert.equal(formatAccountTime("2026-12-17T16:05:00Z"), "12/18 00:05");
+  assert.equal(formatAccountTime(time / 1000), "12/18 00:05");
   assert.equal(formatAccountTime("2026-12-18"), "12/18");
   assert.equal(formatAccountTime(null), "—");
 });
@@ -65,7 +65,7 @@ test("formatter distinguishes missing, tiny values and zero", () => {
   assert.equal(formatMetric("input", { state: "ready", value: 50 }, true), "<0.01M");
   assert.equal(formatMetric("input", { state: "ready", value: 251_070_000 }, true), "251.07M");
   assert.equal(formatMetric("output", { state: "ready", value: 0 }, true), "0.00M");
-  assert.equal(formatMetric("cachedInput", { state: "ready", value: 10_000_000_000 }, true), "10000.00M");
+  assert.equal(formatMetric("cachedInput", { state: "ready", value: 10_000_000_000 }, true), "10,000.00M");
   assert.equal(formatMetric("cost", { state: "partial", value: [{ currency: "USD", amount: "1.23" }, { currency: "EUR", amount: "2" }] }, true), "多币种");
   assert.equal(formatMetric("cost", { state: "partial", value: [{ currency: "USD", amount: "1.23" }, { currency: "EUR", amount: "2" }] }), "$1.23 · 2.00 EUR");
   assert.equal(targetSchema.safeParse({ workspaceId: "w", agentId: "a", threadId: "untrusted" }).success, false);

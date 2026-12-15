@@ -1,5 +1,5 @@
-import { defineTranslations, useAgent, useHosts, useWorkspace, useWorkspaceLayout, type PluginClientContext, type PluginHostProps } from "@getpaseo/plugin/client";
-import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { defineTranslations, useAgent, useHosts, useWorkspace, useWorkspaceLayout, type PluginClientContext, type PluginComposerPillItemProps, type PluginHostProps, type PluginPopoverProps } from "@getpaseo/plugin/client";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
 import { Platform, Text, View } from "react-native";
 import type { Target } from "../shared/metrics.ts";
@@ -10,7 +10,9 @@ import { sameTarget, type SessionBinding } from "./focus.ts";
 import { pillLabel, quotaIcon } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
-import { MetricDivider, metricBottom, metricInset, metricSection } from "./metric-grid.tsx";
+import { MetricDivider, MetricText, metricInset, metricSection, metricSheetBottom, useMetricGrid } from "./metric-grid.tsx";
+import { pillIconSize, pillLabelStyle, RunningRing } from "./pill-style.tsx";
+import { Capsule } from "./pill.tsx";
 
 type Entry = SessionBinding & { session: InsightSession };
 
@@ -34,24 +36,27 @@ export function installInsightsPill(
   }
 
   function Summary(props: PluginHostProps & Target & { refreshAccount?: boolean }) {
+    const { narrow, onLayout } = useMetricGrid(props.theme);
     const { entry, name } = useEntry(props);
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
     const account = useAccount(accountView, true, props.refreshAccount === true && !!entry &&
       (online === undefined || online === "online"));
     if (!entry) return <View style={{ padding: 16 }}>
-      <Text style={{ color: props.theme.colors.foregroundMuted }}>当前会话指标不可用</Text>
+      <MetricText theme={props.theme}>当前会话指标不可用</MetricText>
     </View>;
-    return <ScrollView contentContainerStyle={{ paddingHorizontal: 12 + metricInset, paddingTop: metricSection,
-      paddingBottom: metricBottom, gap: metricSection }}>
-      {account?.state !== "disabled" && <>
-        <AccountMetrics theme={props.theme} reading={account} offline={online !== undefined && online !== "online"} />
-        <MetricDivider theme={props.theme} />
-      </>}
-      <SidebarMetrics {...props} title={name} session={entry.session} />
+    return <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 12 + metricInset, paddingTop: metricSection,
+      paddingBottom: metricSheetBottom }}>
+      <View onLayout={onLayout} style={{ gap: metricSection }}>
+        {account?.state !== "disabled" && <>
+          <AccountMetrics theme={props.theme} reading={account} narrow={narrow} offline={online !== undefined && online !== "online"} />
+          <MetricDivider theme={props.theme} />
+        </>}
+        <SidebarMetrics {...props} title={name} session={entry.session} narrow={narrow} />
+      </View>
     </ScrollView>;
   }
 
-  if (typeof client.addComposerPillItem === "function" && typeof ComposerPill === "function") {
+  if (typeof client.addComposerPillItem === "function") {
     // Paseo requires a contribution title; an empty translation omits the sheet header.
     const messages = defineTranslations({ resources: { en: { sheetTitle: "" } } });
     const dispose = client.addComposerPillItem({
@@ -59,20 +64,21 @@ export function installInsightsPill(
       title: messages.message("sheetTitle"),
       Component: props => {
         const { entry, codex } = useEntry(props);
-        const open = mobile
-          ? () => props.openPopover(frame => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />)
-          : undefined;
-        if (entry) return <LivePill {...props} session={entry.session} open={open} />;
-        return open && codex
-          ? <ComposerPill icon={quotaIcon(undefined)} label={pillLabel(undefined, true).label}
-            title="查看账号和会话汇总" onPress={open} />
+        const content = (frame: PluginPopoverProps) => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />;
+        if (entry) return <LivePill item={props} session={entry.session} content={content} />;
+        return mobile && codex
+          ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content} wide>
+            <Icon name="ChartNoAxesColumnIncreasing" size={pillIconSize} color={props.theme.colors.foregroundMuted} />
+            <Text style={pillLabelStyle(props.theme)}>指标</Text>
+          </Capsule>
           : null;
       },
     });
 
-    function LivePill({ session, host, agentId, workspaceId, theme, open }: PluginHostProps & Target & {
-      session: InsightSession; open?: () => void;
+    function LivePill({ item, session, content }: {
+      item: PluginComposerPillItemProps; session: InsightSession; content: (frame: PluginPopoverProps) => React.ReactNode;
     }) {
+      const { host, agentId, workspaceId, theme } = item;
       const refresh = useWorkspaceLayout(workspaceId, state => mobile || state.tabs.some(tab =>
         tab.panelId === "paseo/agent" && tab.params.agentId === agentId &&
         (state.focusedTabId === tab.id || state.panes.some(pane => pane.activeTabId === tab.id))));
@@ -82,10 +88,10 @@ export function installInsightsPill(
       const account = useAccount(accountView, true, connected && refresh);
       const used = useSyncExternalStore(accountView.subscribe, accountView.quota)?.used;
       const performance = session.performance();
-      const text = pillLabel(performance, !!open);
+      const text = pillLabel(performance, mobile);
       const waiting = (snapshot.metrics.ttft.state === "loading" && !text.label) ||
         (connected && (account === undefined || account.state === "available"));
-      if (!open && (waiting || (!text.label && used === undefined))) return null;
+      if (!mobile && !waiting && !text.label && used === undefined) return null;
       const previousQuota = !connected || account?.state !== "enabled" || account.quota.state === "stale";
       const quota = used !== undefined ?
         `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
@@ -93,16 +99,13 @@ export function installInsightsPill(
         (performance.ttft && performance.ttft !== snapshot.metrics.ttft) ||
         (performance.tps && performance.tps !== snapshot.metrics.tps));
       const description = `${text.title}${previousPerformance ? "（上次读取）" : ""}，${quota}`;
-      const graphic = quotaIcon(used);
-      if (open) return <ComposerPill icon={graphic} label={text.label} title={description} onPress={open} />;
-      const { foregroundMuted, border, surface1 } = theme.colors;
-      return <View testID="insights-static-pill" accessible accessibilityLabel={description}
-        style={{ maxWidth: 160, minHeight: 26, alignItems: "center", flexDirection: "row",
-          gap: 5, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1, borderColor: border, backgroundColor: surface1 }}>
-        <View accessible={false} aria-hidden><Icon icon={graphic} size={14} color={foregroundMuted} /></View>
-        {text.label !== "" && <Text numberOfLines={1}
-          style={{ color: foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], flexShrink: 1 }}>{text.label}</Text>}
-      </View>;
+      const graphic = waiting && used === undefined ? RunningRing :
+        used === undefined ? "ChartNoAxesColumnIncreasing" : quotaIcon(used);
+      const { foregroundMuted } = theme.colors;
+      return <Capsule item={item} testID="insights-static-pill" label={description} content={content} wide>
+        <Icon icon={graphic} size={pillIconSize} color={foregroundMuted} />
+        {text.label !== "" && <Text numberOfLines={1} style={pillLabelStyle(theme)}>{text.label}</Text>}
+      </Capsule>;
     }
 
     return { dispose, mobile };
