@@ -86,7 +86,7 @@ export function SidebarMetrics({
             {taskCounts.map(({ value }) => value).join("/")}
           </MetricText>
         </MetricRow>
-        <MetricText theme={theme} testID="insights-current-task">
+        <MetricText theme={theme} single testID="insights-current-task">
           {`当前任务: ${snapshot.activeTaskTitle ?? (snapshot.activeTaskTitle === null ? "无" : "—")}`}
         </MetricText>
       </View>
