@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { detailGroups, type Metric, type MetricId } from "../shared/metrics.ts";
@@ -8,6 +9,13 @@ type Projection = Partial<Record<MetricId, Metric>>;
 type RunJson = (args: string[], cwd: string, ms: number) => Promise<unknown>;
 const counts = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const progress = z.object({ planning: counts, in_progress: counts, completed: counts, cancelled: counts.optional(), partial: z.boolean().optional() });
+const currentTask = z.object({
+  current_task: z.object({
+    title: z.string().nullable(), id: z.string().nullable(), status: z.string(),
+  }).nullable(),
+  stale: z.boolean(),
+  error: z.unknown().optional(),
+});
 const channel = z.object({ name: z.string().regex(/^[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,127}$/),
   project: z.string().min(1).max(512).optional(), ownerSessionId: z.string() });
 const worker = z.object({ workerId: z.string().min(1), lifecycle: z.string(), activity: z.string().optional(), updatedAt: z.string().optional() });
@@ -31,6 +39,32 @@ export function runTrellis(args: string[], cwd: string, timeout: number, signal:
       try { resolve(JSON.parse(text)); } catch { reject(new Error("Trellis returned invalid JSON")); }
     });
   });
+}
+
+export async function readCurrentTask(cwd: string, threadId: string, signal: AbortSignal): Promise<string | null | undefined> {
+  if (!isAbsolute(cwd)) return undefined;
+  try {
+    if (!(await stat(join(cwd, ".trellis", "tasks"))).isDirectory()) return undefined;
+    // Use the installed owner CLI and only the selected Codex thread, never the daemon's task context.
+    const script = join(homedir(), ".local", "lib", "node_modules", "@pennixrv", "trellis", "dist", "templates", "trellis", "scripts", "task.py");
+    const result = await new Promise<z.infer<typeof currentTask>>((resolve, reject) => {
+      execFile("python3", ["-B", script, "current", "--json"], {
+        cwd, timeout: 2000, signal, maxBuffer: 32 * 1024,
+        env: { HOME: homedir(), PATH: process.env.PATH, CODEX_THREAD_ID: threadId, PYTHONUTF8: "1" },
+      }, (error, stdout) => {
+        if (error && error.code !== 1) return reject(error);
+        try {
+          const result = currentTask.parse(JSON.parse(stdout));
+          if (error && result.current_task) return reject(error);
+          resolve(result);
+        } catch (error) { reject(error); }
+      });
+    });
+    if (result.stale || result.error) return undefined;
+    const task = result.current_task;
+    if (!task || !["planning", "in_progress"].includes(task.status)) return null;
+    return (task.title?.trim() || task.id?.trim())?.replace(/\s+/g, " ").slice(0, 512);
+  } catch { return undefined; }
 }
 
 export async function readProgress(cwd: string | null, run: RunJson, clock = Date.now): Promise<Projection> {

@@ -5,6 +5,7 @@ const values = [25_900_000, 1_340_000, 22_533_000, 87, 12, [{ currency: "USD", a
 export function fixtureSnapshot(observedAt: number): Snapshot {
   return {
     fixture: true,
+    activeTaskTitle: "示例：整理项目任务",
     metrics: Object.fromEntries(metricIds.map((id, index) => [id, {
       state: "ready", value: values[index], source: "fixture", observedAt,
       ...(id === "ttft" || id === "tps" ? { sampleAt: observedAt, basis: "合成样例" } : {}),

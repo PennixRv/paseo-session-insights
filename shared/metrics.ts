@@ -68,14 +68,18 @@ function validateMetrics({ metrics }: { metrics: Partial<Record<MetricId, Metric
     if (!correct) ctx.addIssue({ code: "custom", path: ["metrics", id, "value"], message: "unexpected metric value" });
   }
 }
-export const snapshotSchema = z.object({
+const snapshotFields = {
   metrics: z.record(z.enum(metricIds), metric),
   fixture: z.boolean(),
-}).superRefine(validateMetrics);
+};
+const legacySnapshotSchema = z.object(snapshotFields).superRefine(validateMetrics);
+const activeTaskTitle = z.string().min(1).max(512).nullable().optional();
+export const snapshotSchema = z.object({ ...snapshotFields, activeTaskTitle }).superRefine(validateMetrics);
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export const sessionSnapshotSchema = z.object({
   metrics: z.record(z.enum(sessionMetricIds), metric),
   fixture: z.boolean(),
+  activeTaskTitle,
 }).superRefine(validateMetrics);
 export type SessionSnapshot = z.infer<typeof sessionSnapshotSchema>;
 export const targetSchema = z.object({
@@ -84,14 +88,15 @@ export const targetSchema = z.object({
 }).strict();
 export type Target = z.infer<typeof targetSchema>;
 
-export const insightsRpc = defineRpc({ name: "insights.snapshot", input: targetSchema, output: snapshotSchema });
+export const insightsRpc = defineRpc({ name: "insights.snapshot", input: targetSchema, output: legacySnapshotSchema });
 export const sessionInsightsRpc = defineRpc({
   name: "insights.snapshot.v2", input: targetSchema, output: sessionSnapshotSchema,
 });
 
 export function sessionSnapshot(snapshot: Snapshot): SessionSnapshot {
   const metrics = Object.fromEntries(sessionMetricIds.map(id => [id, snapshot.metrics[id]])) as SessionSnapshot["metrics"];
-  return { metrics, fixture: snapshot.fixture };
+  return { metrics, fixture: snapshot.fixture,
+    ...(snapshot.activeTaskTitle !== undefined && { activeTaskTitle: snapshot.activeTaskTitle }) };
 }
 
 export function emptySnapshot(state: Unavailable): Snapshot {

@@ -4,7 +4,7 @@ import { createLifecycleCchpReader, createLifecycleLocalReader } from "./server/
 import { readCodex } from "./server/codex.ts";
 import { fixtureSnapshot } from "./server/fixture.ts";
 import { createSnapshotHandler } from "./server/snapshot.ts";
-import { readProgress, readTeamwork, runTrellis } from "./server/workflow.ts";
+import { readCurrentTask, readProgress, readTeamwork, runTrellis } from "./server/workflow.ts";
 import { createAccountReader } from "./server/cpa.ts";
 import { accountRpc, type AccountSnapshot } from "./shared/account.ts";
 import { delegationRead } from "./shared/delegation.ts";
@@ -73,12 +73,15 @@ export default function contribute(server: PluginServerContext) {
     const local = await readLocal(lifetime.signal);
     const codexHome = process.env.PASEO_SESSION_INSIGHTS_CODEX_HOME ?? local?.codexHome;
     const readWorkflow = workflow === undefined ? Boolean(local) : workflow === "1";
-    const results = await Promise.all([
+    const [activeTaskTitle, ...results] = await Promise.all([
+      !includeTeamwork && readWorkflow && subject.workspaceRoot && subject.threadId
+        ? readCurrentTask(subject.workspaceRoot, subject.threadId, lifetime.signal) : undefined,
       codexHome && readCodex(codexHome, subject.threadId, lifetime.signal),
       gateway,
       readWorkflow && subject.workspaceRoot && projectProgress(subject.workspaceRoot),
       includeTeamwork && readWorkflow && subject.workspaceRoot && readTeamwork(subject.workspaceRoot, subject.threadId, run),
     ]);
+    if (activeTaskTitle !== undefined) snapshot.activeTaskTitle = activeTaskTitle;
     for (const projection of results) if (projection) Object.assign(snapshot.metrics, projection);
     return snapshot;
   });
