@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
-import { pillLabel, quotaIcon } from "../client/pill-label.ts";
+import { pillLabel, pillReadingText, quotaIcon } from "../client/pill-label.ts";
 import { emptySnapshot } from "../shared/metrics.ts";
 
 test("the mobile pill shows only latency and speed in order with accessible labels", () => {
@@ -18,7 +18,7 @@ test("the mobile pill shows only latency and speed in order with accessible labe
   assert.equal(pillLabel(snapshot.metrics).ttft, undefined);
 });
 
-test("fixed reading slots retain the usual precision and abbreviate only exceptional values", () => {
+test("one compact reading group retains the usual precision and abbreviates exceptional values", () => {
   for (const [ms, rate, ttft, tps] of [
     [6700, 7.94, "6.7s", "7.94tps"],
     [12800, 103.4, "12.8s", "103tps"],
@@ -29,9 +29,12 @@ test("fixed reading slots retain the usual precision and abbreviate only excepti
   ] as const) {
     const label = pillLabel({ ttft: { state: "ready", value: ms }, tps: { state: "ready", value: rate } });
     assert.deepEqual([label.ttft, label.tps], [ttft, tps]);
+    assert.equal(pillReadingText(label), `${ttft}\u2009|\u2009${tps}`);
   }
   assert.match(pillLabel({ ttft: { state: "ready", value: 1200100 }, tps: { state: "ready", value: 99900 } }).title,
     /1200\.1s，流式输出速率 99900 tok\/s$/);
+  assert.equal(pillReadingText({}, true), "指标");
+  assert.equal(pillReadingText({ tps: "0tps" }, true), "—\u2009|\u20090tps");
 });
 
 test("quota icon distinguishes unavailable, empty, partial and full", () => {

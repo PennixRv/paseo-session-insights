@@ -1,6 +1,14 @@
 import { formatMetric } from "../shared/format.ts";
 import { labels, type Metric } from "../shared/metrics.ts";
 
+const readingSeparator = "\u2009|\u2009";
+export const readingWidth = ["888ms", "88.8tps"].join(readingSeparator);
+
+export function pillReadingText({ ttft, tps }: { ttft?: string; tps?: string }, prompt = false) {
+  return prompt && ttft === undefined && tps === undefined ? "指标" :
+    [ttft ?? "—", tps ?? "—"].join(readingSeparator);
+}
+
 function compactReading(id: "ttft" | "tps", value: string) {
   if (id === "ttft") {
     if (value === "1000ms") return "1s";

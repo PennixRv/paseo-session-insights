@@ -1,7 +1,7 @@
 import type { PluginComposerPillItemProps, PluginPopoverProps } from "@getpaseo/plugin/client";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
-import { pillBody, pillInlineChrome } from "./pill-style.tsx";
+import { AccessibilityInfo, Animated, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { pillBody, pillIconSize, pillInlineChrome, pillLabelStyle } from "./pill-style.tsx";
 
 type Props = PluginComposerPillItemProps;
 type Anchor = { x: number; y: number; width: number; height: number };
@@ -37,9 +37,11 @@ function usePillWidth(key: string) {
 }
 
 type Content = (frame: PluginPopoverProps) => ReactNode;
+type Part = { icon?: ReactNode; text?: string; measureAs?: string };
+const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 3 } as const;
 
-export function Capsule({ item, label, testID, children, content, restore, onPress }: {
-  item: Props; label: string; testID: string; children: ReactNode; content?: Content;
+export function Capsule({ item, label, testID, parts, content, restore, onPress }: {
+  item: Props; label: string; testID: string; parts: readonly Part[]; content?: Content;
   restore?: (open: () => void) => ReactNode;
   onPress?: () => void;
 }) {
@@ -74,11 +76,23 @@ export function Capsule({ item, label, testID, children, content, restore, onPre
     });
   }
 
-  const body = <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-    onLayout={event => sizing.measure(event.nativeEvent.layout.width)}
-    style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 3 }}>
-    {children}
-  </View>;
+  const textStyle = pillLabelStyle(item.theme);
+  const renderParts = (measuring: boolean) => parts.map(({ icon, text, measureAs }, index) =>
+    <View key={index} style={row}>
+      {measuring && icon ? <View style={{ width: pillIconSize, height: pillIconSize }} /> : icon}
+      {text !== undefined && <Text numberOfLines={1} style={textStyle}>{measuring ? measureAs ?? text : text}</Text>}
+    </View>);
+  // Reserve space for the outer shell; never insert that reserve between visible items.
+  const body = <>
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+      onLayout={event => sizing.measure(event.nativeEvent.layout.width)} style={[row, { opacity: 0 }]}>
+      {renderParts(true)}
+    </View>
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+      testID={`${testID}-contents`} style={[StyleSheet.absoluteFill, row, { justifyContent: "center" }]}>
+      {renderParts(false)}
+    </View>
+  </>;
   const chrome = [pillBody(item.theme), { width: sizing.width || undefined, justifyContent: "center" as const }];
   if (!content) return <View testID={testID} accessible accessibilityLabel={label} style={chrome}>{body}</View>;
   return <>

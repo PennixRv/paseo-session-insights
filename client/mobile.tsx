@@ -7,11 +7,11 @@ import { formatMetric } from "../shared/format.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
 import type { AccountView } from "./account-state.ts";
 import { sameTarget, type SessionBinding } from "./focus.ts";
-import { pillLabel, quotaIcon } from "./pill-label.ts";
+import { pillLabel, pillReadingText, quotaIcon, readingWidth } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 import { MetricDivider, MetricText, metricInset, metricSection, metricSheetBottom, useMetricGrid } from "./metric-grid.tsx";
-import { pillIconSize, PillReadings, RunningRing } from "./pill-style.tsx";
+import { pillIconSize, RunningRing } from "./pill-style.tsx";
 import { Capsule } from "./pill.tsx";
 
 type Entry = SessionBinding & { session: InsightSession };
@@ -67,10 +67,10 @@ export function installInsightsPill(
         const content = (frame: PluginPopoverProps) => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />;
         if (entry) return <LivePill item={props} session={entry.session} content={content} />;
         return mobile && codex
-          ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content}>
-            <Icon name="ChartNoAxesColumnIncreasing" size={pillIconSize} color={props.theme.colors.foregroundMuted} />
-            <PillReadings theme={props.theme} prompt />
-          </Capsule>
+          ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content} parts={[{
+            icon: <Icon name="ChartNoAxesColumnIncreasing" size={pillIconSize} color={props.theme.colors.foregroundMuted} />,
+            text: "指标", measureAs: readingWidth,
+          }]} />
           : null;
       },
     });
@@ -103,10 +103,11 @@ export function installInsightsPill(
       const graphic = waiting && used === undefined ? RunningRing :
         used === undefined ? "ChartNoAxesColumnIncreasing" : quotaIcon(used);
       const { foregroundMuted } = theme.colors;
-      return <Capsule item={item} testID="insights-static-pill" label={description} content={mobile ? content : undefined}>
-        <Icon icon={graphic} size={pillIconSize} color={foregroundMuted} />
-        <PillReadings theme={theme} ttft={text.ttft} tps={text.tps} prompt={mobile} />
-      </Capsule>;
+      return <Capsule item={item} testID="insights-static-pill" label={description} content={mobile ? content : undefined} parts={[{
+        icon: <Icon icon={graphic} size={pillIconSize} color={foregroundMuted} />,
+        text: pillReadingText(text, mobile),
+        measureAs: readingWidth,
+      }]} />;
     }
 
     return { dispose, mobile };

@@ -21,31 +21,6 @@ export function pillLabelStyle(theme: Theme): TextStyle {
     fontVariant: ["tabular-nums"] };
 }
 
-export function PillValue({ theme, value, reserve, align = "left", testID }: {
-  theme: Theme; value: string; reserve: readonly string[]; align?: "left" | "right"; testID?: string;
-}) {
-  const text = pillLabelStyle(theme);
-  // Measure real font and units, including accessibility scaling, without measuring live values.
-  return <View testID={testID}>
-    {reserve.map((sample, i) => <Text key={sample} numberOfLines={1}
-      style={[text, { alignSelf: "flex-start", opacity: 0 }, i > 0 && { height: 0 }]}>{sample}</Text>)}
-    <Text numberOfLines={1} style={[text, { position: "absolute", left: 0, right: 0, textAlign: align }]}>{value}</Text>
-  </View>;
-}
-
-export function PillReadings({ theme, ttft, tps, prompt = false }: {
-  theme: Theme; ttft?: string; tps?: string; prompt?: boolean;
-}) {
-  const showPrompt = prompt && ttft === undefined && tps === undefined;
-  const text = pillLabelStyle(theme);
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-    <PillValue theme={theme} testID="pill-ttft" value={showPrompt ? "" : ttft ?? "—"} reserve={["999ms", "99.9s", "≥1ks"]} align="right" />
-    <Text testID="pill-divider" style={[text, showPrompt && { opacity: 0 }]}>|</Text>
-    <PillValue theme={theme} testID="pill-tps" value={showPrompt ? "" : tps ?? "—"} reserve={["99.9tps", "<.01tps", "≥1ktps"]} />
-    {showPrompt && <Text style={[text, { position: "absolute", left: 0 }]}>指标</Text>}
-  </View>;
-}
-
 // Match Paseo v0.21.3's StatusRing geometry and cadence. Its clock is not exported to plugins.
 const period = 900;
 const steps = 27;
