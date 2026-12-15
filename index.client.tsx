@@ -178,7 +178,8 @@ export default function contribute(client: PluginClientContext) {
     delay = Math.min(delay * 2, 30_000);
   }
   function observeDirectory() {
-    void client.paseo.agents.list({ subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {
+    // Collaborators use background workspaces but can be the focused Agent after navigation.
+    void client.paseo.agents.list({ includeBackground: true, subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {
       if (lifetime.signal.aborted) return;
       stopDirectory = subscription.subscribe({
         snapshot: ({ entries: snapshot }) => {

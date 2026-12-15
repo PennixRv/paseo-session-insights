@@ -6,7 +6,7 @@ import { placePillPanel } from "./pill-placement.ts";
 
 type Props = PluginComposerPillItemProps;
 type Anchor = { x: number; y: number; width: number; height: number };
-type Content = (frame: PluginPopoverProps) => ReactNode;
+type Content = (frame: Omit<PluginPopoverProps, "close"> & { close(restoreFocus?: boolean): void }) => ReactNode;
 type Part = { icon?: ReactNode; text?: string; measureAs?: string };
 const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 3 } as const;
 
@@ -21,10 +21,10 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
   const [anchor, setAnchor] = useState<Anchor>();
   const [active, setActive] = useState(false);
   const { width, height } = useWindowDimensions();
-  function close() {
+  function close(restoreFocus = true) {
     opened.current = false;
     setAnchor(undefined);
-    requestAnimationFrame(() => button.current?.focus());
+    if (restoreFocus) requestAnimationFrame(() => button.current?.focus());
   }
   useEffect(() => { setAnchor(undefined); opened.current = false; }, [width, height]);
   useEffect(() => () => { opened.current = false; }, []);

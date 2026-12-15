@@ -66,7 +66,7 @@ type Observer = ReturnType<typeof observeCollaboration>;
 type Props = PluginHostProps & Target;
 type ActivityPosition = { row: string; offset: number };
 type PanelProps = Props & {
-  kind: Kind; close?: () => void; historyPage?: boolean;
+  kind: Kind; close?: (restoreFocus?: boolean) => void; historyPage?: boolean;
   position?: ActivityPosition;
 };
 
@@ -183,11 +183,12 @@ export function installCollaboration(
         setMessage("");
         if (entry && close && canRestoreActivity)
           activityReturn = { entry, position: { row: dKey(latest), offset: listOffset.current }, entered: false };
+        // The target takes focus; don't send it back to the source capsule.
+        close?.(false);
         await openExternalUrl(`paseo://h/${encodeURIComponent(props.host.id)}/agent/${encodeURIComponent(latest.conversation.agentId)}`);
-        close?.();
       } catch {
         activityReturn = undefined;
-        if (liveness.current) setMessage("Paseo 暂时无法打开此会话。");
+        if (!close && liveness.current) setMessage("Paseo 暂时无法打开此会话。");
         else toast.error("Paseo 暂时无法打开此会话。");
       } finally {
         pressing.current = false;
