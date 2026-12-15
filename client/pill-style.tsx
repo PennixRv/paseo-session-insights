@@ -4,9 +4,9 @@ import { AccessibilityInfo, Animated, AppState, Platform, Text, View, type TextS
 
 type Theme = PluginHostProps["theme"];
 export const pillIconSize = 16;
-export function pillBody({ colors }: Theme) {
+export function pillBody({ colors }: Theme, reserved: boolean) {
   return {
-    minHeight: 32, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 15, flexShrink: 0,
+    minHeight: 28, paddingHorizontal: reserved ? 4 : 7, paddingVertical: 2, borderRadius: 14, flexShrink: 0,
     borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
     flexDirection: "row", alignItems: "center", justifyContent: "center",
   } as const;

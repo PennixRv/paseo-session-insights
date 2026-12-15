@@ -62,11 +62,12 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress 
       {renderParts(false)}
     </View>
   </>;
-  const chrome = pillBody(item.theme);
+  const chrome = pillBody(item.theme, reserved);
   if (!content) return <View testID={testID} accessible accessibilityLabel={label} style={chrome}>{body}</View>;
   return <>
     {restore?.(open)}
     <Pressable ref={button} collapsable={false} testID={testID} accessibilityRole="button"
+      hitSlop={item.layout.compact ? { top: 2, bottom: 2 } : undefined}
       accessibilityLabel={label} accessibilityState={item.layout.compact ? undefined : { expanded: !!anchor }}
       onPress={() => { onPress?.(); open(); }} onHoverIn={() => setActive(true)} onHoverOut={() => setActive(false)}
       onFocus={() => setActive(true)} onBlur={() => setActive(false)}
