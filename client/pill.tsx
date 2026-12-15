@@ -1,7 +1,7 @@
 import type { PluginComposerPillItemProps, PluginPopoverProps } from "@getpaseo/plugin/client";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
-import { pillBody } from "./pill-style.tsx";
+import { pillBody, pillInlineChrome } from "./pill-style.tsx";
 
 type Props = PluginComposerPillItemProps;
 type Anchor = { x: number; y: number; width: number; height: number };
@@ -23,13 +23,13 @@ function usePillWidth(key: string) {
   const width = useSyncExternalStore(listener => {
     group.listeners.add(listener);
     return () => { group.listeners.delete(listener); };
-  }, () => Math.max(80, ...group.widths.values()));
+  }, () => Math.max(0, ...group.widths.values()));
   useEffect(() => () => {
     if (group.widths.delete(id)) for (const notify of group.listeners) notify();
     if (group.widths.size === 0 && group.listeners.size === 0) groups.delete(key);
   }, [group, id, key]);
   return { width, measure(content: number) {
-    const measured = Math.ceil(content) + 18;
+    const measured = Math.ceil(content) + pillInlineChrome;
     if (group.widths.get(id) === measured) return;
     group.widths.set(id, measured);
     for (const notify of group.listeners) notify();
@@ -76,10 +76,10 @@ export function Capsule({ item, label, testID, children, content, restore, onPre
 
   const body = <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
     onLayout={event => sizing.measure(event.nativeEvent.layout.width)}
-    style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 6 }}>
+    style={{ flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 4 }}>
     {children}
   </View>;
-  const chrome = [pillBody(item.theme), { width: sizing.width }];
+  const chrome = [pillBody(item.theme), { width: sizing.width || undefined, justifyContent: "center" as const }];
   if (!content) return <View testID={testID} accessible accessibilityLabel={label} style={chrome}>{body}</View>;
   return <>
     {restore?.(open)}

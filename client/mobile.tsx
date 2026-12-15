@@ -1,7 +1,7 @@
 import { defineTranslations, useAgent, useHosts, useWorkspace, useWorkspaceLayout, type PluginClientContext, type PluginComposerPillItemProps, type PluginHostProps, type PluginPopoverProps } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
-import { Platform, Text, View } from "react-native";
+import { Platform, View } from "react-native";
 import type { Target } from "../shared/metrics.ts";
 import { formatMetric } from "../shared/format.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
@@ -11,7 +11,7 @@ import { pillLabel, quotaIcon } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 import { MetricDivider, MetricText, metricInset, metricSection, metricSheetBottom, useMetricGrid } from "./metric-grid.tsx";
-import { pillIconSize, pillLabelStyle, RunningRing } from "./pill-style.tsx";
+import { pillIconSize, PillReadings, RunningRing } from "./pill-style.tsx";
 import { Capsule } from "./pill.tsx";
 
 type Entry = SessionBinding & { session: InsightSession };
@@ -69,7 +69,7 @@ export function installInsightsPill(
         return mobile && codex
           ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content}>
             <Icon name="ChartNoAxesColumnIncreasing" size={pillIconSize} color={props.theme.colors.foregroundMuted} />
-            <Text style={pillLabelStyle(props.theme)}>指标</Text>
+            <PillReadings theme={props.theme} prompt />
           </Capsule>
           : null;
       },
@@ -88,10 +88,11 @@ export function installInsightsPill(
       const account = useAccount(accountView, true, connected && refresh);
       const used = useSyncExternalStore(accountView.subscribe, accountView.quota)?.used;
       const performance = session.performance();
-      const text = pillLabel(performance, mobile);
-      const waiting = (snapshot.metrics.ttft.state === "loading" && !text.label) ||
+      const text = pillLabel(performance);
+      const hasReading = text.ttft !== undefined || text.tps !== undefined;
+      const waiting = (snapshot.metrics.ttft.state === "loading" && !hasReading) ||
         (connected && (account === undefined || account.state === "available"));
-      if (!mobile && (waiting || (!text.label && used === undefined))) return null;
+      if (!mobile && (waiting || (!hasReading && used === undefined))) return null;
       const previousQuota = !connected || account?.state !== "enabled" || account.quota.state === "stale";
       const quota = used !== undefined ?
         `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
@@ -104,7 +105,7 @@ export function installInsightsPill(
       const { foregroundMuted } = theme.colors;
       return <Capsule item={item} testID="insights-static-pill" label={description} content={mobile ? content : undefined}>
         <Icon icon={graphic} size={pillIconSize} color={foregroundMuted} />
-        {text.label !== "" && <Text numberOfLines={1} style={pillLabelStyle(theme)}>{text.label}</Text>}
+        <PillReadings theme={theme} ttft={text.ttft} tps={text.tps} prompt={mobile} />
       </Capsule>;
     }
 

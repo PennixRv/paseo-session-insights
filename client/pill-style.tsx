@@ -1,20 +1,49 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, AppState, Platform, View, type TextStyle } from "react-native";
+import { AccessibilityInfo, Animated, AppState, Platform, Text, View, type TextStyle } from "react-native";
 
 type Theme = PluginHostProps["theme"];
 export const pillIconSize = 16;
+export const pillInset = 6;
+const pillBorder = 1;
+export const pillInlineChrome = 2 * (pillInset + pillBorder);
+
 export function pillBody({ colors }: Theme) {
   return {
-    minHeight: 32, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 16, flexShrink: 0,
-    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
-    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
+    minHeight: 32, paddingHorizontal: pillInset, paddingVertical: 3, borderRadius: 14, flexShrink: 0,
+    borderWidth: pillBorder, borderColor: colors.border, backgroundColor: colors.surface1,
+    flexDirection: "row", alignItems: "center",
   } as const;
 }
 
 export function pillLabelStyle(theme: Theme): TextStyle {
   return { fontSize: (theme.fontSize?.sm ?? 12) + 1, color: theme.colors.foregroundMuted,
     fontVariant: ["tabular-nums"] };
+}
+
+export function PillValue({ theme, value, reserve, align = "left", testID }: {
+  theme: Theme; value: string; reserve: readonly string[]; align?: "left" | "right"; testID?: string;
+}) {
+  const text = pillLabelStyle(theme);
+  // Measure real font and units, including accessibility scaling, without measuring live values.
+  return <View testID={testID}>
+    {reserve.map((sample, i) => <Text key={sample} numberOfLines={1}
+      style={[text, { alignSelf: "flex-start", opacity: 0 }, i > 0 && { height: 0 }]}>{sample}</Text>)}
+    <Text numberOfLines={1} style={[text, { position: "absolute", left: 0, right: 0, textAlign: align }]}>{value}</Text>
+  </View>;
+}
+
+export function PillReadings({ theme, ttft, tps, prompt = false }: {
+  theme: Theme; ttft?: string; tps?: string; prompt?: boolean;
+}) {
+  const showPrompt = prompt && ttft === undefined && tps === undefined;
+  const text = pillLabelStyle(theme);
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+    <PillValue theme={theme} testID="pill-ttft" value={showPrompt ? "" : ttft ?? "—"} reserve={["1000ms", "999.9s"]} align="right" />
+    <Text testID="pill-divider" style={[text, showPrompt && { opacity: 0 }]}>|</Text>
+    <PillValue theme={theme} testID="pill-tps" value={showPrompt ? "" : tps ?? "—"} reserve={["<0.01tps", "99900tps"]} />
+    {showPrompt && <Text style={[text, { position: "absolute", left: 0 }]}>指标</Text>}
+  </View>;
 }
 
 // Match Paseo v0.21.3's StatusRing geometry and cadence. Its clock is not exported to plugins.

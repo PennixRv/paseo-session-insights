@@ -9,7 +9,7 @@ import { collaborationPill, delegationRowKey as dKey, delegationStages, selected
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
-import { pillIconSize, pillLabelStyle, RunningRing } from "./pill-style.tsx";
+import { pillIconSize, PillValue, RunningRing } from "./pill-style.tsx";
 import { Capsule } from "./pill.tsx";
 
 const names = { delegation: "并行委派", teamwork: "Teamwork" };
@@ -442,11 +442,9 @@ export function installCollaboration(
           }}
           onPress={() => { returnPosition.current = undefined; }}>
               <Icon name={icons[kind]} size={pillIconSize} color={colors.foregroundMuted} />
-              {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              {parts.map(part => <View key={part.label} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
                 <StatusMark mark={part.mark} colors={colors} />
-                <Text numberOfLines={1} style={pillLabelStyle(props.theme)}>
-                  {part.count > 999 ? "999+" : part.count}
-                </Text>
+                <PillValue theme={props.theme} reserve={["999+"]} value={part.count > 999 ? "999+" : String(part.count)} />
               </View>)}
               {uncertain && (current?.refreshing && online
                 ? <RunningRing color={colors.foregroundMuted} />
