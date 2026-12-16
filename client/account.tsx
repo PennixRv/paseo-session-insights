@@ -5,51 +5,67 @@ import { accountTitle, type AccountSnapshot } from "../shared/account.ts";
 import { formatAccountTime, formatMetric } from "../shared/format.ts";
 import type { AccountView } from "./account-state.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricColumns, metricRows, metricSection } from "./metric-grid.tsx";
-import { quotaSegments, quotaTone } from "./quota-display.ts";
+import { quotaPercent, quotaSegments, quotaTone } from "./quota-display.ts";
 
 export function useAccount(view: AccountView, visible: boolean, enabled = true) {
   const reading = useSyncExternalStore(view.subscribe, view.snapshot);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expire = () => {
-      clearTimeout(timer);
-      view.notify();
-      const delay = view.expiryDelay();
-      if (Number.isFinite(delay)) timer = setTimeout(expire, Math.min(delay, 2_147_483_647));
-    };
-    expire();
-    const subscription = AppState.addEventListener("change", state => { if (state === "active") expire(); });
-    return () => { clearTimeout(timer); subscription.remove(); };
-  }, [view, reading]);
-  useEffect(() => {
-    if (!enabled) return;
-    let active = true;
-    let pending = false;
-    let foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function refresh() {
-      if (!active || !foreground || pending) return;
-      pending = true;
-      try {
-        await view.refresh(!visible);
-      } finally {
-        pending = false;
-        if (active && foreground) timer = setTimeout(() => { void refresh(); }, view.refreshDelay());
-      }
-    }
-    const subscription = AppState.addEventListener("change", state => {
-      foreground = state === "active";
-      clearTimeout(timer);
-      if (foreground) void refresh();
-    });
-    void refresh();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      subscription.remove();
-    };
-  }, [view, visible, enabled]);
+  useEffect(() => observeAccount(view, enabled, visible), [view, visible, enabled]);
   return reading;
+}
+
+const schedulers = new WeakMap<AccountView, (enabled: boolean, visible: boolean) => () => void>();
+
+function observeAccount(view: AccountView, enabled: boolean, visible: boolean) {
+  let attach = schedulers.get(view);
+  if (!attach) {
+    const surfaces = new Map<object, "full" | "probe" | "retained">();
+    let foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
+    let nextRead = 0;
+    let pending = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (!foreground || !surfaces.size) return;
+      const refresh = !pending && [...surfaces.values()].some(mode => mode !== "retained");
+      const delay = Math.min(view.expiryDelay(), refresh ? Math.max(0, nextRead - Date.now()) : Infinity);
+      if (Number.isFinite(delay)) timer = setTimeout(tick, Math.min(delay, 2_147_483_647));
+    };
+    const tick = () => {
+      const reads = [...surfaces.values()];
+      if (!foreground || !reads.length) return;
+      view.notify();
+      if (pending || Date.now() < nextRead || reads.every(mode => mode === "retained")) return;
+      pending = true;
+      void view.refresh(!reads.includes("full")).finally(() => {
+        pending = false;
+        nextRead = Date.now() + view.refreshDelay();
+        schedule();
+      });
+    };
+    const detach = view.subscribe(schedule);
+    const app = AppState.addEventListener("change", state => {
+      foreground = state === "active";
+      nextRead = 0;
+      schedule();
+    });
+    attach = (enabled, visible) => {
+      const key = {};
+      surfaces.set(key, enabled ? visible ? "full" : "probe" : "retained");
+      if (enabled) nextRead = 0;
+      schedule();
+      return () => {
+        surfaces.delete(key);
+        schedule();
+        if (!surfaces.size) {
+          detach();
+          app.remove();
+          schedulers.delete(view);
+        }
+      };
+    };
+    schedulers.set(view, attach);
+  }
+  return attach(enabled, visible);
 }
 
 export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, headerAccessory, offline = false }: Pick<PluginSidebarItemProps, "theme"> & {
@@ -65,7 +81,7 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
   const showDetails = !!snapshot || reserveLayout || state === "error" || state === "available" || state === undefined;
   const window = snapshot?.quota.data?.window;
   const cards = snapshot?.quota.data?.cards;
-  const percent = window ? formatMetric("cache", { state: "ready", value: window.used }, true) : "";
+  const percent = window ? quotaPercent(window.used) : "";
   const periods = ["今日", "七日", "30 日"] as const;
   const timePair = (label: string, instant?: number | string | null, previous = false) => {
     const value = formatAccountTime(instant);
@@ -127,9 +143,9 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
         <View style={{ gap: metricRows }}>
           {pairRow(timePair("额度重置", window?.resetAt, oldQuota),
             timePair("订阅到期", snapshot?.subscription.data, snapshot?.subscription.state === "stale"))}
-          {cards && cards.count > 0 && pairRow(
+          {cards && pairRow(
             <MetricPair theme={theme} label="重置卡" value={`${cards.count} 张`} />,
-            timePair("最早到期", cards.earliest, oldQuota),
+            cards.count > 0 && timePair("最早到期", cards.earliest, oldQuota),
           )}
         </View>
         <MetricDivider theme={theme} />

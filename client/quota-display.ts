@@ -3,6 +3,12 @@ export function quotaTone(used: number | undefined, fresh: boolean) {
     : used >= 90 ? "statusDanger" : used >= 75 ? "statusWarning" : "statusSuccess";
 }
 
+export function quotaPercent(used: number) {
+  const rounded = Number(used.toFixed(2));
+  const boundary = used < 75 ? 75 : used < 90 ? 90 : used < 100 ? 100 : Infinity;
+  return `${rounded >= boundary ? boundary - 0.01 : rounded}%`;
+}
+
 export function quotaSegments(used: number) {
   return Array.from({ length: 7 }, (_, index) => Math.max(0, Math.min(100, used * 7 - index * 100)));
 }

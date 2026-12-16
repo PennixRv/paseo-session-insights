@@ -18,12 +18,14 @@ const teamworkRow = z.object({
     revision: stamp, generation: id, batch: id.nullable(), member: id.nullable(), assignment: id.nullable(),
     state: z.enum(teamworkStates),
     attempt: id.optional(),
+    codexSessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
     report: z.enum(["missing", "invalid", "awaiting_review", "accepted", "unknown"]).optional(),
     failure: z.enum(["capacity", "transport", "rate_limit", "unavailable", "policy", "permission", "unknown"]).optional(),
     endedAt: stamp.optional(),
 });
 export const teamworkSource = z.object({
   version: z.literal(2), owner: id, observedAt: stamp, coverage: z.enum(["complete", "partial"]),
+  scanStartedAt: stamp.optional(),
   counts: teamworkCounts, more: z.boolean(),
   rows: z.array(teamworkRow).max(128),
   history: z.array(teamworkRow).max(128).optional(),
@@ -46,6 +48,7 @@ export const collaborationOutput = z.object({
   thread: id.nullable(),
   delegation: z.object({
     coverage, observedAt: stamp, controller: id.nullable(),
+    controllerVerified: z.literal(true).optional(),
     counts: delegationCounts, rows: z.array(delegationActivityRow).max(128), more: z.boolean(),
   }),
   teamwork: teamworkSource.omit({ version: true, owner: true }).extend({ coverage }),
@@ -58,6 +61,7 @@ export const collaborationRpc = defineRpc({
     kind: z.enum(["delegation", "teamwork"]).optional(),
     fresh: z.literal(true).optional(),
     historyPage: z.number().int().min(1).max(10_000).optional(),
+    historyBatch: z.string().min(1).max(1200).optional(),
   }), output: collaborationOutput,
 });
 

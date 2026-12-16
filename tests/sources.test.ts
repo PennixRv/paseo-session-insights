@@ -121,12 +121,8 @@ test("Trellis reports only project counts and skips projects without a task dire
     await mkdir(join(root, ".trellis", "tasks"), { recursive: true });
     const current = await readProgress(root, run, () => 20);
     assert.deepEqual(Object.keys(current), ["planning", "inProgress", "completed", "cancelled"]);
-    assert.deepEqual(current.planning, {
-      state: "partial", value: 0, source: "trellis", observedAt: 20,
-    });
-    assert.deepEqual(current.cancelled, {
-      state: "partial", value: 9, source: "trellis", observedAt: 20,
-    });
+    assert.deepEqual(current.planning, { state: "waiting" });
+    assert.deepEqual(current.cancelled, { state: "waiting" });
     const previous = { planning: 0, in_progress: 2, completed: 3 };
     assert.equal((await readProgress(root, async () => previous)).cancelled?.state, "unsupported");
     const zero = await readProgress(root, async () => ({ ...previous, cancelled: 0 }), () => 20);

@@ -50,8 +50,8 @@ export default function contribute(server: PluginServerContext) {
       scope.root, 4000), scope.serverId, paseo.agents);
   });
   const readCollaboration = createCollaborationReader(delegateTarget, run, lifetime.signal);
-  server.handle(collaborationRpc, ({ kind, fresh, historyPage, ...target }, { paseo }) =>
-    readCollaboration(paseo, target, kind, fresh, historyPage));
+  server.handle(collaborationRpc, ({ kind, fresh, historyPage, historyBatch, ...target }, { paseo }) =>
+    readCollaboration(paseo, target, kind, fresh, historyPage, historyBatch));
   function projectProgress(root: string) {
     const existing = progress.get(root);
     const now = Date.now();

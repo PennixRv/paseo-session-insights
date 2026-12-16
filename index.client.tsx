@@ -1,4 +1,4 @@
-import { useAgent, useComposers, useWorkspace, type PluginClientContext, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useAgent, useComposers, useHosts, useWorkspace, type PluginClientContext, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { copyText, Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
@@ -18,6 +18,7 @@ export default function contribute(client: PluginClientContext) {
   const entries = new Map<string, SessionBinding & { session: InsightSession }>();
   let directoryReady = false;
   const getEntry = (id: string) => entries.get(id);
+  const getActionableEntry = (id: string) => directoryReady ? entries.get(id) : undefined;
   function focusedEntry(serverId: string) {
     const id = findFocusedAgent(client.composers, entries.keys());
     const entry = id === null ? undefined : getEntry(id);
@@ -31,7 +32,7 @@ export default function contribute(client: PluginClientContext) {
     return () => { listeners.delete(listener); };
   };
   const notify = () => { for (const listener of listeners) listener(); };
-  const pill = installInsightsPill(client, accountView, getEntry, subscribe);
+  const pill = installInsightsPill(client, accountView, getEntry, subscribe, getActionableEntry);
   const collaboration = installCollaboration(client, getEntry, subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
@@ -39,10 +40,13 @@ export default function contribute(client: PluginClientContext) {
     const showAccount = useSyncExternalStore(accountView.subscribe, () => accountView.showAccount);
     const compact = props.layout.compact || props.layout.platform !== "web";
     const toast = useToast();
-    const account = useAccount(accountView, true, !compact || showAccount);
+    const hostStatus = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
+    const offline = hostStatus !== undefined && hostStatus !== "online";
+    const account = useAccount(accountView, true, !offline && (!compact || showAccount));
     const enabled = account !== undefined && account.state !== "disabled";
     const [focused] = useComposers({ focused: true });
     const entry = useSyncExternalStore(subscribe, () => focused ? focusedEntry(props.host.id) : undefined);
+    const eligible = useSyncExternalStore(subscribe, () => directoryReady);
     const agent = useAgent(entry?.agentId ?? "");
     const workspaceName = useWorkspace(agent?.workspace ?? "", workspace => workspace.title?.trim() || workspace.name);
     const hasSession = !!entry && !!agent && agent.provider === "codex" &&
@@ -59,11 +63,12 @@ export default function contribute(client: PluginClientContext) {
       <Icon name="ArrowLeftRight" size={18} color={props.theme.colors.accent} />
     </Pressable>;
     const accountPanel = (accountVisible || compactPair) &&
-      <AccountMetrics {...props} reading={account} narrow={narrow} reserveLayout={compactPair} headerAccessory={switcher(true)} />;
+      <AccountMetrics {...props} reading={account} narrow={narrow} offline={offline}
+        reserveLayout={compactPair} headerAccessory={switcher(true)} />;
     const sessionPanel = hasSession ? <SidebarMetrics key={agent.ref.key} {...props} title={workspaceName}
       session={entry.session} narrow={narrow} visible={sessionVisible}
-      copySessionId={props.layout.platform === "web" && entry.runtimeId ? () => {
-        void copyFocusedSessionId(entry, () => focusedEntry(props.host.id), copyText).then(result => {
+      copySessionId={props.layout.platform === "web" && entry.runtimeId && eligible && !offline ? () => {
+        void copyFocusedSessionId(entry, () => directoryReady ? focusedEntry(props.host.id) : undefined, copyText).then(result => {
           if (result === "copied") toast.show("已复制会话 ID");
           else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");
         });

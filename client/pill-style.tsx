@@ -23,24 +23,32 @@ export function pillLabelStyle(theme: Theme): TextStyle {
 export function usePillMotion(active = true) {
   const [moving, setMoving] = useState(false);
   useEffect(() => {
-    if (!active) return;
+    if (Platform.OS === "web") {
+      const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+      const sync = () => setMoving(!preference.matches && !document.hidden);
+      preference.addEventListener("change", sync);
+      document.addEventListener("visibilitychange", sync);
+      sync();
+      return () => {
+        preference.removeEventListener("change", sync);
+        document.removeEventListener("visibilitychange", sync);
+      };
+    }
     let mounted = true;
     let reduced = true;
     let foreground = AppState.currentState == null || AppState.currentState === "active";
     const update = () => {
-      if (mounted) setMoving(!reduced && foreground && (Platform.OS !== "web" || !document.hidden));
+      if (mounted) setMoving(!reduced && foreground);
     };
     const reduce = (value: boolean) => { reduced = value; update(); };
     const motion = AccessibilityInfo.addEventListener("reduceMotionChanged", reduce);
     const focus = AppState.addEventListener("change", state => { foreground = state === "active"; update(); });
-    if (Platform.OS === "web") document.addEventListener("visibilitychange", update);
     void AccessibilityInfo.isReduceMotionEnabled().then(reduce).catch(() => {});
     return () => {
       mounted = false;
       motion.remove();
       focus.remove();
-      if (Platform.OS === "web") document.removeEventListener("visibilitychange", update);
     };
-  }, [active]);
+  }, []);
   return active && moving;
 }

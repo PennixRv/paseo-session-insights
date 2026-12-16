@@ -51,6 +51,7 @@ export function createAccountReader(read = readLifecycle, clock = Date.now) {
       if (data && "state" in data) return { state: "forbidden", binding: value.binding };
       const now = clock();
       if (!data || data.observedAt > now + 10_000 || now - data.observedAt > 60_000) return { state: "error" };
+      const quota = data.quota && data.quota.resetAt * 1000 > now ? data.quota : null;
       const sameDay = data.day === shanghai.format(now);
       const recent = (result: z.output<typeof stats> | undefined) => ({
         state: !sameDay ? "stale" as const : result ? "ready" as const : "error" as const,
@@ -60,8 +61,8 @@ export function createAccountReader(read = readLifecycle, clock = Date.now) {
         state: "enabled", binding: value.binding, observedAt: data.observedAt,
         quotaObservedAt: data.quotaObservedAt,
         plan: data.plan ? plans[data.plan] : undefined,
-        quota: { state: "ready", data: {
-          window: data.quota && data.quota.resetAt * 1000 > now ? data.quota : null,
+        quota: { state: quota ? "ready" : "error", data: {
+          window: quota,
           cards: data.cards ? { ...data.cards, earliest: data.cards.earliest ?? null } : null,
         } },
         subscription: { state: "ready", data: data.subscription ?? null },

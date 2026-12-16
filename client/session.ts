@@ -35,6 +35,7 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   let generation = 0;
   let nextReadAt = 0;
   let inFlight: Promise<void> | undefined;
+  let resumeAfterRead = false;
   let disposed = false;
   let foreground = false;
   let connected = true;
@@ -69,7 +70,6 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       else if (!transient(reading.state)) delete trusted.metrics[id];
     }
     if (snapshot.activeTaskDirectory !== undefined) trusted.task = snapshot.activeTaskDirectory;
-    else if (!transient(snapshot.metrics.planning.state) && !("value" in snapshot.metrics.planning)) delete trusted.task;
     if (snapshot.fixture || Object.values(snapshot.metrics).some(reading => "value" in reading)) trusted.fixture = snapshot.fixture;
     if (!Object.keys(trusted.metrics).length && trusted.task === undefined) delete trusted.fixture;
     current = withPrevious(snapshot, trusted);
@@ -90,6 +90,10 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   function resume() {
     if (!visible()) return;
     failures = 0;
+    if (inFlight) {
+      resumeAfterRead = true;
+      return;
+    }
     if (!inFlight) {
       nextReadAt = 0;
       void refresh(true);
@@ -122,6 +126,10 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
     }).finally(() => {
       if (inFlight === request) {
         inFlight = undefined;
+        if (resumeAfterRead) {
+          resumeAfterRead = false;
+          resume();
+        }
         schedule();
         notify();
       }
@@ -160,7 +168,7 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       if (online) resume();
       else {
         generation++;
-        inFlight = undefined;
+        resumeAfterRead = false;
         current = withPrevious(sessionSnapshot(emptySnapshot("error")), trusted);
       }
       schedule();
@@ -181,9 +189,9 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       };
     },
     invalidate(nextBinding?: string) {
+      if (binding !== nextBinding || nextBinding === undefined) inFlight = undefined;
       if (binding !== undefined) recentSessions.delete(binding);
       generation += 1;
-      inFlight = undefined;
       nextReadAt = 0;
       failures = 0;
       settleAt = undefined;
@@ -191,7 +199,7 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       binding = nextBinding;
       if (binding !== undefined) recentSessions.delete(binding);
       trusted = { metrics: {} };
-      if (visible()) void refresh(true);
+      if (visible()) resume();
       schedule();
       notify();
     },

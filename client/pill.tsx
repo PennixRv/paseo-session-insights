@@ -1,7 +1,6 @@
 import type { PluginComposerPillItemProps, PluginPopoverProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, findNodeHandle, Modal, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, Animated, findNodeHandle, Modal, Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { pillBody, pillIconSlot, pillLabelStyle } from "./pill-style.tsx";
 import { placePillPanel } from "./pill-placement.ts";
 
@@ -11,11 +10,10 @@ type Content = (frame: Omit<PluginPopoverProps, "close"> & { close(restoreFocus?
 type Part = { icon?: ReactNode; text?: string; gap?: number; color?: string };
 const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", justifyContent: "center" } as const;
 
-export function Capsule({ item, label, testID, parts, content, restore, onPress, anchoredOnCompact, hidden, panelWidth, panelTitle }: {
+export function Capsule({ item, label, testID, parts, content, restore, onPress, hidden, panelWidth, panelTitle }: {
   item: Props; label: string; testID: string; parts: readonly Part[]; content?: Content;
   restore?: (open: () => void) => ReactNode;
   onPress?: () => void;
-  anchoredOnCompact?: boolean;
   hidden?: boolean;
   panelWidth?: number;
   panelTitle?: string;
@@ -23,19 +21,53 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
   const button = useRef<View>(null);
   const opened = useRef(false);
   const [anchor, setAnchor] = useState<Anchor>();
-  const [active, setActive] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const { width, height } = useWindowDimensions();
   function close(restoreFocus = true) {
     opened.current = false;
     setAnchor(undefined);
+    setHovered(false);
     if (restoreFocus) requestAnimationFrame(() => focusControl(button.current));
   }
-  useEffect(() => { setAnchor(undefined); opened.current = false; }, [width, height]);
   useEffect(() => () => { opened.current = false; }, []);
+  useEffect(() => {
+    if (!anchor || Platform.OS !== "web") return;
+    const node = button.current as unknown as HTMLElement | null;
+    if (!node) return;
+    let frame: number;
+    const update = () => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      setAnchor(current => current && (current.x !== x || current.y !== y ||
+        current.width !== width || current.height !== height) ? { x, y, width, height } : current);
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    };
+    const observer = new ResizeObserver(schedule);
+    const parent = node.parentElement;
+    const children = () => {
+      if (parent) Array.from(parent.children).forEach(child => observer.observe(child));
+      schedule();
+    };
+    const changes = new MutationObserver(children);
+    if (parent) changes.observe(parent, { childList: true });
+    children();
+    for (let current: HTMLElement | null = node; current; current = current.parentElement) observer.observe(current);
+    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
+    return () => {
+      changes.disconnect();
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [!!anchor, width, height]);
 
   function open() {
     if (!content) return;
-    if (item.layout.compact && !anchoredOnCompact) {
+    if (item.layout.compact) {
       item.openPopover(frame => <>{content(frame)}</>);
       return;
     }
@@ -66,11 +98,10 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
     {restore?.(open)}
     {(!hidden || anchor) && <Pressable ref={button} collapsable={false} testID={testID} accessibilityRole="button"
       hitSlop={item.layout.compact ? { top: 2, bottom: 2 } : undefined}
-      accessibilityLabel={label} accessibilityState={item.layout.compact && !anchoredOnCompact ? undefined : { expanded: !!anchor }}
-      onPress={() => { onPress?.(); open(); }} onHoverIn={() => setActive(true)} onHoverOut={() => setActive(false)}
-      onFocus={() => setActive(true)} onBlur={() => setActive(false)}
+      accessibilityLabel={label} accessibilityState={item.layout.compact ? undefined : { expanded: !!anchor }}
+      onPress={() => { onPress?.(); open(); }} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
       style={({ pressed }) => [chrome,
-        (active || pressed || anchor) && { backgroundColor: item.theme.colors.surface2 }]}>
+        (hovered || pressed || anchor) && { backgroundColor: item.theme.colors.surface2 }]}>
       {body}
     </Pressable>}
     {anchor && <AnchoredSurface anchor={anchor} theme={item.theme} onClose={close} testID={`${testID}-popover`}
@@ -92,10 +123,8 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children, panelWidth,
 }) {
   const opacity = useRef(new Animated.Value(1)).current;
   const surface = useRef<View>(null);
-  const closeButton = useRef<View>(null);
-  const mountCloseButton = useCallback((control: View | null) => {
-    closeButton.current = control;
-    if (control) requestAnimationFrame(() => focusControl(closeButton.current));
+  const mountPanel = useCallback((control: View | null) => {
+    if (control) requestAnimationFrame(() => focusControl(control));
   }, []);
   const [frame, setFrame] = useState<Anchor>();
   const placement = frame && placePillPanel({ ...anchor, x: anchor.x - frame.x, y: anchor.y - frame.y }, frame.width, frame.height, panelWidth);
@@ -113,21 +142,18 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children, panelWidth,
         if (width > 0 && height > 0) setFrame({ x, y, width, height });
       });
     }}>
-      <Pressable onPress={onClose} accessible={false} importantForAccessibility="no"
+      <Pressable onPress={onClose} testID={`${testID}-dismiss`} accessible={false} importantForAccessibility="no"
         style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} />
-      {placement && <Animated.View testID={testID} accessibilityViewIsModal
+      {placement && <Animated.View ref={mountPanel} testID={testID} accessibilityViewIsModal tabIndex={-1}
         style={{ position: "absolute", ...placement, opacity,
           backgroundColor: theme.colors.surface1, borderColor: theme.colors.border,
-          borderWidth: 1, borderRadius: 10, overflow: "hidden" }}>
-        <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 12, paddingRight: 5, paddingVertical: 3 }}>
-          {panelTitle && <Text accessibilityRole="header" style={{ flex: 1, minWidth: 0,
-            fontSize: theme.fontSize?.sm ?? 13, fontWeight: "600", color: theme.colors.foreground }}>{panelTitle}</Text>}
-          <Pressable ref={mountCloseButton} accessibilityRole="button" accessibilityLabel="关闭汇总" onPress={onClose}
-            style={{ marginLeft: "auto", alignItems: "center", justifyContent: "center", minWidth: 36, minHeight: 36, borderRadius: 6 }}>
-            <Icon name="X" color={theme.colors.foregroundMuted} size={16} />
-          </Pressable>
+          borderWidth: 1, borderRadius: 14, shadowColor: "#000", shadowOpacity: .18, shadowRadius: 14,
+          shadowOffset: { width: 0, height: 5 }, elevation: 5 }}>
+        <View style={{ flexShrink: 1, minHeight: 0, borderRadius: 13, overflow: "hidden" }}>
+          {!!panelTitle && <Text accessibilityRole="header" style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 3,
+            fontSize: theme.fontSize?.base ?? 14, fontWeight: "600", color: theme.colors.foreground }}>{panelTitle}</Text>}
+          {children}
         </View>
-        <View style={{ flexShrink: 1, minHeight: 0 }}>{children}</View>
       </Animated.View>}
     </View>
   </Modal>;

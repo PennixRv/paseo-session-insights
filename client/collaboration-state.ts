@@ -31,13 +31,16 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
     if (pending) return pending;
     if (disposed || !foreground || !visible) return Promise.resolve({ stale: true });
     const expected = generation;
-    const request = Promise.resolve().then(load).then(value => {
-      if (disposed || generation !== expected) return { stale: true };
+    const request = Promise.resolve().then(() =>
+      disposed || generation !== expected || !visible || !foreground ? undefined : load(),
+    ).then(value => {
+      if (!value || disposed || generation !== expected) return { stale: true };
       if (value.thread !== thread) {
         if (binding !== undefined) recentActivity.delete(binding);
         set({ value: unavailableCollaboration(thread), stale: true });
       } else if (kind && value[kind].coverage === "unavailable" &&
-          !(kind === "delegation" && value.delegation.controller !== null &&
+          !(kind === "delegation" && (value.delegation.controllerVerified === true ||
+            value.delegation.controller !== null) &&
             value.delegation.controller !== reading.value?.delegation.controller)) {
         set({ value: reading.value ?? value, railFallback: reading.railFallback, stale: true });
       } else {

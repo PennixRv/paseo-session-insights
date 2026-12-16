@@ -45,6 +45,7 @@ test("history and empty or unverified reads never add an activity pill", () => {
   value.delegation.coverage = value.teamwork.coverage = "complete";
   value.delegation.more = value.teamwork.more = true;
   value.teamwork.counts.settled = 128;
+  value.teamwork.counts.idle = 4;
   assert.equal(collaborationPill("delegation", value, false, true), null);
   assert.equal(collaborationPill("teamwork", value, false, true), null);
   assert.equal(collaborationPill("teamwork", undefined, false, true), null);
@@ -299,6 +300,19 @@ test("two mounted pills and the panel share the observer and hidden reads cannot
   observer.dispose();
 });
 
+test("the last surface may detach before the queued RPC starts", async () => {
+  let calls = 0;
+  const observer = observeCollaboration(start.thread, async () => {
+    calls++;
+    return unavailableCollaboration(start.thread);
+  });
+  const detach = observer.attach();
+  const request = observer.refresh();
+  detach();
+  await request;
+  assert.equal(calls, 0);
+  observer.dispose();
+});
 test("remount waits for the old request and obtains a fresh view without a second in-flight read", async () => {
   const pending: ((value: ReturnType<typeof unavailableCollaboration>) => void)[] = [];
   const observer = observeCollaboration(start.thread,

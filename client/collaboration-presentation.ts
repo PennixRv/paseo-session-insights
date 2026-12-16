@@ -65,6 +65,19 @@ export function teamworkRowText(row: TeamworkActivityRow, neighbors: readonly Te
   };
 }
 
+export function teamworkDisplayTitles(rows: readonly TeamworkActivityRow[]) {
+  const groups = new Map<string, TeamworkActivityRow[]>();
+  for (const row of rows) {
+    const title = teamworkRowText(row).title;
+    const group = groups.get(title);
+    if (group) group.push(row);
+    else groups.set(title, [row]);
+  }
+  return new Map([...groups].flatMap(([title, group]) => group.map((row, index) =>
+    [row, { title, ordinal: group.length > 1 ? String(index + 1) : undefined,
+      detail: teamworkRowText(row, group).title }] as const)));
+}
+
 export function teamworkPanelRows(rows: readonly TeamworkActivityRow[], history: boolean) {
   return rows.filter(row => Boolean(teamworkStages[row.state].terminal) === history);
 }
@@ -96,6 +109,6 @@ export function collaborationPill(kind: CollaborationKind, value: Collaboration 
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
   // Readiness and transport errors belong in the panel unless there is activity to annotate.
-  if (!parts.length) return null;
+  if (!parts.length || kind === "teamwork" && parts.every(part => part.mark === "idle")) return null;
   return { parts, uncertain: view.coverage !== "complete" || stale || !online || refreshing };
 }

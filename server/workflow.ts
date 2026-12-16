@@ -44,7 +44,8 @@ export function runTrellis(args: string[], cwd: string, timeout: number, signal:
 export async function readCurrentTask(cwd: string, threadId: string, signal: AbortSignal) {
   if (!isAbsolute(cwd)) return undefined;
   try {
-    if (!(await stat(join(cwd, ".trellis", "tasks"))).isDirectory()) return undefined;
+    if (!(await stat(join(cwd, ".trellis", "tasks"))).isDirectory())
+      return { activeTaskTitle: null, activeTaskDirectory: null };
     // Use the installed owner CLI and only the selected Codex thread, never the daemon's task context.
     const script = join(homedir(), ".local", "lib", "node_modules", "@pennixrv", "trellis", "dist", "templates", "trellis", "scripts", "task.py");
     const result = await new Promise<z.infer<typeof currentTask>>((resolve, reject) => {
@@ -69,7 +70,11 @@ export async function readCurrentTask(cwd: string, threadId: string, signal: Abo
       activeTaskTitle: (task.title?.trim() || task.id?.trim())?.replace(/\s+/g, " ").slice(0, 512),
       activeTaskDirectory: basename(task.dir),
     };
-  } catch { return undefined; }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return { activeTaskTitle: null, activeTaskDirectory: null };
+    return undefined;
+  }
 }
 
 export async function readProgress(cwd: string | null, run: RunJson, clock = Date.now): Promise<Projection> {
@@ -77,13 +82,14 @@ export async function readProgress(cwd: string | null, run: RunJson, clock = Dat
   try {
     if (!(await stat(join(cwd, ".trellis", "tasks"))).isDirectory()) return unavailable(tasks, "unsupported");
     const data = progress.parse(await run(["task", "progress", "--json"], cwd, 2000));
+    if (data.partial) return unavailable(tasks, "waiting");
     const observedAt = clock();
     const values = { planning: data.planning, inProgress: data.in_progress, completed: data.completed, cancelled: data.cancelled };
     return Object.fromEntries(tasks.map(id => {
       const value = values[id];
       const reading: Metric = value === undefined
         ? { state: "unsupported", source: "trellis", observedAt, basis: "当前 Trellis 未提供取消计数" }
-        : { state: data.partial ? "partial" : "ready", source: "trellis", observedAt, value };
+        : { state: "ready", source: "trellis", observedAt, value };
       return [id, reading];
     }));
   } catch (error) {

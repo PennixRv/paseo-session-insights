@@ -15,6 +15,15 @@ const fixture = {
   },
 };
 
+test("an omitted window is not a confirmed zero and does not hide sourced card count", async () => {
+  const read = createAccountReader(async () => JSON.stringify({
+    ...fixture, snapshot: { ...fixture.snapshot, quota: undefined },
+  }), () => now);
+  const result = await read(new AbortController().signal);
+  assert(result.state === "enabled");
+  assert.deepEqual(result.quota, { state: "error", data: { window: null,
+    cards: { count: 0, earliest: null, incomplete: false } } });
+});
 test("shares simultaneous account reads without starting SSH for a status probe", async () => {
   const calls: boolean[] = [];
   const read = createAccountReader(async status => {

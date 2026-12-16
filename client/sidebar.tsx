@@ -80,7 +80,9 @@ export function SidebarMetrics({
       <MetricDivider theme={theme} />
       <View testID="insights-workflow-section" style={{ gap: metricRows }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 }}>
-          <MetricText theme={theme} heading accessibilityRole="header">Trellis Task Status</MetricText>
+          <MetricText theme={theme} heading accessibilityRole="header"
+            accessibilityLabel={countText ? undefined : ["Trellis Task Status",
+              ...taskCounts.map(({ label, state }) => `${label} ${state}`)].join("，")}>Trellis Task Status</MetricText>
           {!!countText && <View style={{ marginLeft: "auto", maxWidth: "100%" }}>
             <MetricText theme={theme} numeric testID="insights-task-counts"
               accessibilityLabel={taskCounts.map(({ label, value, state }) => [label, value, state].filter(Boolean).join(" ")).join("，")}>

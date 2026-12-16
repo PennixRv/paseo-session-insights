@@ -171,6 +171,26 @@ test("the capsule and overview keep the same verified quota window until reset o
   renewed.dispose();
 });
 
+test("a missing quota window preserves the same current cycle and fresh card count", async () => {
+  let now = 0;
+  const binding = "a".repeat(64);
+  let response: AccountSnapshot = { ...account, binding };
+  const view = createAccountCache(() => now).attach(async only =>
+    only ? { state: "available", binding } : response);
+  await view.refresh(false);
+  now = 60_001;
+  response = { ...account, binding, quota: { state: "error",
+    data: { window: null, cards: { count: 0, earliest: null, incomplete: false } } } };
+  await view.refresh(false);
+  const previous = view.snapshot();
+  assert(previous?.state === "enabled");
+  assert.equal(previous.quota.state, "stale");
+  assert.equal(previous.quota.data?.cards?.count, 0);
+  assert.equal(view.quota()?.used, 42);
+  now = 900_000;
+  assert.equal(view.quota(), undefined);
+  view.dispose();
+});
 test("credentials lost on revalidation cannot reuse an old snapshot on reconnect", async () => {
   let now = 100;
   const cache = createAccountCache(() => now);

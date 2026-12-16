@@ -1,11 +1,12 @@
 import { formatMetric } from "../shared/format.ts";
 import { labels, type Metric } from "../shared/metrics.ts";
+import { quotaPercent } from "./quota-display.ts";
 
 const readingSeparator = "·";
 const rateUnit = " tok/s";
 
 export function pillReadingText({ ttft, tps }: { ttft?: string; tps?: string }, used?: number) {
-  const quota = used === undefined ? undefined : formatMetric("cache", { state: "ready", value: used }, true);
+  const quota = used === undefined ? undefined : quotaPercent(used);
   return [quota, ttft, tps?.replace(rateUnit, "tok/s")].filter(Boolean).join(readingSeparator);
 }
 

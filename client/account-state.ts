@@ -125,10 +125,19 @@ export function createAccountCache(clock = Date.now) {
               }
               return value;
             }
-            const quota = retain("quota")!, subscription = retain("subscription")!;
+            const previousWindow = previous?.state === "enabled" ? previous.quota.data?.window : undefined;
+            const previousQuota = canRetain && next.quota.state !== "ready" &&
+              !next.quota.data?.window && previousWindow && previousWindow.resetAt * 1000 > now;
+            const quota = previousQuota ? {
+              state: "stale" as const,
+              data: { window: previousWindow, cards: next.quota.data?.cards ?? null },
+            } : next.quota;
+            const subscription = retain("subscription")!;
             const today = retain("today")!, week = retain("week")!, month = retain("month");
             reading.value = quota === next.quota && subscription === next.subscription && today === next.today &&
-              week === next.week && month === next.month ? next : { ...next, quota, subscription, today, week, month };
+              week === next.week && month === next.month ? next : { ...next, quota,
+                quotaObservedAt: previousQuota && previous?.state === "enabled" ? previous.quotaObservedAt : next.quotaObservedAt,
+                subscription, today, week, month };
             reading.slotAt = fresh;
           } else {
             reading.value = next;

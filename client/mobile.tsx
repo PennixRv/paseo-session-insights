@@ -1,14 +1,13 @@
 import { defineTranslations, useAgent, useHosts, useWorkspace, useWorkspaceLayout, type PluginClientContext, type PluginComposerPillItemProps, type PluginHostProps, type PluginPopoverProps } from "@getpaseo/plugin/client";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
 import { Platform, View } from "react-native";
 import type { Target } from "../shared/metrics.ts";
-import { formatMetric } from "../shared/format.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
 import type { AccountView } from "./account-state.ts";
-import { sameTarget, type SessionBinding } from "./focus.ts";
+import { copyFocusedSessionId, sameTarget, type SessionBinding } from "./focus.ts";
 import { pillLabel, pillReadingText } from "./pill-label.ts";
-import { quotaIcon, quotaTone } from "./quota-display.ts";
+import { quotaIcon, quotaPercent, quotaTone } from "./quota-display.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 import { MetricDivider, MetricText, metricInset, metricSection, metricSheetBottom, useMetricGrid } from "./metric-grid.tsx";
@@ -23,6 +22,7 @@ export function installInsightsPill(
   accountView: AccountView,
   getEntry: (agentId: string) => Entry | undefined,
   subscribe: (listener: () => void) => () => void,
+  getActionableEntry: (agentId: string) => Entry | undefined,
 ) {
   const mobile = Platform.OS === "ios" || Platform.OS === "android";
   function useEntry({ agentId, workspaceId, host }: Target & PluginHostProps) {
@@ -40,6 +40,8 @@ export function installInsightsPill(
   function Summary(props: PluginHostProps & Target & { refreshAccount?: boolean }) {
     const { narrow, onLayout } = useMetricGrid(props.theme);
     const { entry, name } = useEntry(props);
+    const actionable = useSyncExternalStore(subscribe, () => getActionableEntry(props.agentId));
+    const toast = useToast();
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
     const account = useAccount(accountView, true, props.refreshAccount === true && !!entry &&
       (online === undefined || online === "online"));
@@ -53,7 +55,13 @@ export function installInsightsPill(
           <AccountMetrics theme={props.theme} reading={account} narrow={narrow} offline={online !== undefined && online !== "online"} />
           <MetricDivider theme={props.theme} />
         </>}
-        <SidebarMetrics {...props} title={name} session={entry.session} narrow={narrow} />
+        <SidebarMetrics {...props} title={name} session={entry.session} narrow={narrow}
+          copySessionId={actionable === entry && entry.runtimeId && (online === undefined || online === "online") ? () => {
+            void copyFocusedSessionId(entry, () => getActionableEntry(props.agentId), copyText).then(result => {
+              if (result === "copied") toast.show("已复制会话 ID");
+              else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");
+            });
+          } : undefined} />
       </View>
     </ScrollView>;
   }
@@ -68,7 +76,7 @@ export function installInsightsPill(
         const { entry, codex } = useEntry(props);
         const content = (frame: PluginPopoverProps) => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />;
         if (entry) return <LivePill item={props} session={entry.session} content={content} />;
-        return mobile && codex
+        return props.layout.compact && codex
           ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content} parts={[{
             icon: <Icon icon={quotaIcon(undefined)} size={pillIconSize} color={props.theme.colors.foregroundMuted} />,
           }]} />
@@ -96,13 +104,13 @@ export function installInsightsPill(
         (connected && (account === undefined || account.state === "available"));
       const previousQuota = !connected || account?.state !== "enabled" || account.quota.state === "stale";
       const quota = used !== undefined ?
-        `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
+        `${previousQuota ? "上次读取，" : ""}七日额度已用 ${quotaPercent(used)}` : "七日额度不可用";
       const description = `${text.title}，${waiting ? "正在读取指标，" : ""}${quota}`;
       const { foregroundMuted } = theme.colors;
       const reading = pillReadingText(text, used);
-      return <Capsule item={item} testID="insights-static-pill" label={description} content={mobile ? content : undefined} parts={[{
+      return <Capsule item={item} testID="insights-static-pill" label={description} content={item.layout.compact ? content : undefined} parts={[{
         icon: <QuotaMark used={used} color={theme.colors[quotaTone(used, !previousQuota)]} track={foregroundMuted} fresh={!previousQuota} />,
-        text: reading, gap: 4,
+        text: reading, gap: 4, color: connected ? undefined : `${foregroundMuted}`,
       }]} />;
     }
 
