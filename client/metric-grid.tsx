@@ -8,7 +8,7 @@ export const metricColumns = 8;
 const metricCenter = 28;
 export const metricRows = 4;
 export const metricSection = 8;
-export const metricSheetBottom = 16;
+export const metricSheetBottom = 8;
 
 export function useMetricGrid(theme: Theme) {
   const [width, setWidth] = useState(0);
@@ -35,10 +35,10 @@ function metricHeadingColor({ colors }: Theme) {
   return isLightSurface(colors.surface0) ? "#000000" : colors.foreground;
 }
 
-export function MetricRow({ children }: { children: ReactNode }) {
+export function MetricRow({ children, compact = false }: { children: ReactNode; compact?: boolean }) {
   const cells = Children.toArray(children);
   // A two-column span includes one inner gap. Both row shapes share the same center gutter.
-  const gap = cells.length === 2 ? metricCenter : metricColumns;
+  const gap = cells.length === 2 && !compact ? metricCenter : metricColumns;
   return <View style={{ flexDirection: "row", alignItems: "baseline", gap }}>
     {cells.length === 4 ? [cells[0], cells[1], <View key="center-gutter" style={{ width: metricCenter - 2 * metricColumns }} />, cells[2], cells[3]] : cells}
   </View>;

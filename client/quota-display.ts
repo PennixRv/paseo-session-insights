@@ -13,6 +13,12 @@ export function quotaSegments(used: number) {
   return Array.from({ length: 7 }, (_, index) => Math.max(0, Math.min(100, used * 7 - index * 100)));
 }
 
+const quotaWeekMs = 7 * 24 * 60 * 60 * 1000;
+
+export function quotaTimePercent(resetAt: number, now: number) {
+  return Math.max(0, Math.min(100, (now - (resetAt * 1000 - quotaWeekMs)) / quotaWeekMs * 100));
+}
+
 export function quotaIcon(used: number | undefined, trackColor = "currentColor") {
   const circle = 'cx="12" cy="12" r="8.6"';
   const circumference = 2 * Math.PI * 8.6;

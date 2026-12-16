@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { pillLabel, pillReadingText } from "../client/pill-label.ts";
-import { quotaIcon, quotaSegments, quotaTone } from "../client/quota-display.ts";
+import { quotaIcon, quotaSegments, quotaTimePercent, quotaTone } from "../client/quota-display.ts";
 import { collaborationIcons, innerPaths, statusRing, svg } from "../client/status-glyphs.ts";
 import { emptySnapshot } from "../shared/metrics.ts";
 
@@ -65,6 +65,21 @@ test("the seven equal quota segments fill from left to right without rounding th
   assert.deepEqual(quotaSegments(32), [100, 100, 24, 0, 0, 0, 0]);
   assert.deepEqual(quotaSegments(75), [100, 100, 100, 100, 100, 25, 0]);
   assert.deepEqual(quotaSegments(100), [100, 100, 100, 100, 100, 100, 100]);
+});
+
+test("elapsed quota time uses seven fixed 24-hour segments and clamps at both ends", () => {
+  const hour = 3_600_000;
+  const start = Date.parse("2026-11-01T07:00:00Z");
+  const reset = start + 7 * 24 * hour;
+  const progress = (now: number) => quotaTimePercent(reset / 1000, now);
+  assert.equal(progress(start - 1), 0);
+  assert.equal(progress(start), 0);
+  assert.equal(progress(start + 84 * hour), 50);
+  assert.deepEqual(quotaSegments(progress(start + 24 * hour)), [100, 0, 0, 0, 0, 0, 0]);
+  assert(progress(reset - 1) < 100);
+  assert.equal(progress(reset), 100);
+  assert.equal(progress(reset + 1), 100);
+  assert.equal(quotaTimePercent((reset + 7 * 24 * hour) / 1000, reset), 0);
 });
 
 test("Paseo accepts capsule glyphs with the signal layer independent from its ring", () => {

@@ -8,8 +8,8 @@ import type { InsightSession } from "./session.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricFontSize, metricRows, metricSection } from "./metric-grid.tsx";
 
 const shortLabels = {
-  input: "输入", output: "输出", cachedInput: "缓存输入", cache: "缓存命中率", compactions: "压缩", cost: "已结算",
-  ttft: "首 Token 耗时", tps: "输出速率", planning: "计划", inProgress: "进行", completed: "完成", cancelled: "取消",
+  input: "输入消耗", output: "输出消耗", cachedInput: "缓存输入", cache: "缓存命中", compactions: "压缩计数", cost: "结算金额",
+  ttft: "首字耗时", tps: "输出速率", planning: "计划", inProgress: "进行", completed: "完成", cancelled: "取消",
 } satisfies Record<SessionMetricId, string>;
 
 export function useSessionMetrics(session: InsightSession, hostId: string, visible = true) {

@@ -63,7 +63,7 @@ export default function contribute(client: PluginClientContext) {
       <Icon name="ArrowLeftRight" size={18} color={props.theme.colors.accent} />
     </Pressable>;
     const accountPanel = (accountVisible || compactPair) &&
-      <AccountMetrics {...props} reading={account} narrow={narrow} offline={offline}
+      <AccountMetrics {...props} reading={account} narrow={narrow} offline={offline} visible={accountVisible}
         reserveLayout={compactPair} headerAccessory={switcher(true)} />;
     const sessionPanel = hasSession ? <SidebarMetrics key={agent.ref.key} {...props} title={workspaceName}
       session={entry.session} narrow={narrow} visible={sessionVisible}
