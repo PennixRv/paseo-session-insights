@@ -107,6 +107,9 @@ export default function contribute(client: PluginClientContext) {
         {accountVisible && hasSession && <MetricDivider theme={props.theme} />}
         {sessionPanel}
       </View>
+      {!compact && <View pointerEvents="none" style={{ position: "absolute", bottom: -3, left: 0, right: 0 }}>
+        <MetricDivider theme={props.theme} testID="insights-footer-divider" />
+      </View>}
     </View>;
   }
 
