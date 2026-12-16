@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
-import { pillLabel, pillReadingText, quotaIcon, quotaTone } from "../client/pill-label.ts";
+import { pillLabel, pillReadingText } from "../client/pill-label.ts";
+import { quotaIcon, quotaSegments, quotaTone } from "../client/quota-display.ts";
 import { collaborationIcons, innerPaths, statusRing, svg } from "../client/status-glyphs.ts";
 import { emptySnapshot } from "../shared/metrics.ts";
 
@@ -56,6 +57,14 @@ test("quota colors change only at the accepted thresholds and stale quota is neu
   assert.deepEqual([undefined, 0, 74.99, 75, 89.99, 90, 100].map(value => quotaTone(value, true)),
     ["foregroundMuted", "statusSuccess", "statusSuccess", "statusWarning", "statusWarning", "statusDanger", "statusDanger"]);
   assert.equal(quotaTone(94, false), "foregroundMuted");
+});
+
+test("the seven equal quota segments fill from left to right without rounding the active segment", () => {
+  assert.deepEqual(quotaSegments(0), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(quotaSegments(100 / 7), [100, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(quotaSegments(32), [100, 100, 24, 0, 0, 0, 0]);
+  assert.deepEqual(quotaSegments(75), [100, 100, 100, 100, 100, 25, 0]);
+  assert.deepEqual(quotaSegments(100), [100, 100, 100, 100, 100, 100, 100]);
 });
 
 test("Paseo accepts capsule glyphs with the signal layer independent from its ring", () => {

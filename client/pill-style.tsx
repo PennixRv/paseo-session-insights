@@ -15,8 +15,9 @@ export function pillBody({ colors }: Theme) {
 }
 
 export function pillLabelStyle(theme: Theme): TextStyle {
-  return { fontSize: (theme.fontSize?.sm ?? 12) + 2, fontWeight: "500", color: theme.colors.foregroundMuted,
-    fontVariant: ["tabular-nums"] };
+  const fontSize = (theme.fontSize?.sm ?? 12) + 2;
+  return { fontSize, lineHeight: Math.max(pillIconSlot, fontSize + 4), fontWeight: "400",
+    includeFontPadding: false, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] };
 }
 
 export function usePillMotion(active = true) {

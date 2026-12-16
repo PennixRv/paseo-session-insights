@@ -1,7 +1,7 @@
 {
   "name": "paseo-session-insights",
   "private": true,
-  "version": "0.2.46",
+  "version": "0.2.47",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",

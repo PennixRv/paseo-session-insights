@@ -1,7 +1,7 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Easing } from "react-native";
-import { quotaIcon } from "./pill-label.ts";
+import { quotaIcon } from "./quota-display.ts";
 import { pillIconSize, usePillMotion } from "./pill-style.tsx";
 
 export function QuotaMark({ used, color, track, fresh }: {

@@ -9,7 +9,7 @@ type Props = PluginComposerPillItemProps;
 type Anchor = { x: number; y: number; width: number; height: number };
 type Content = (frame: Omit<PluginPopoverProps, "close"> & { close(restoreFocus?: boolean): void }) => ReactNode;
 type Part = { icon?: ReactNode; text?: string; gap?: number; color?: string };
-const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 4 } as const;
+const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", justifyContent: "center" } as const;
 
 export function Capsule({ item, label, testID, parts, content, restore, onPress, anchoredOnCompact, hidden, panelWidth, panelTitle }: {
   item: Props; label: string; testID: string; parts: readonly Part[]; content?: Content;
@@ -52,7 +52,7 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
 
   const textStyle = pillLabelStyle(item.theme);
   const body = <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-    testID={`${testID}-contents`} style={row}>
+    testID={`${testID}-contents`} style={[row, { gap: 4 }]}>
     {parts.map(({ icon, text, gap = 0, color }, index) => <View key={index} style={[row, { gap }]}>
       {icon && <View style={{ width: pillIconSlot, height: pillIconSlot, alignItems: "center", justifyContent: "center" }}>
         {icon}

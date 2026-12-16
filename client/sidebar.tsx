@@ -54,6 +54,7 @@ export function SidebarMetrics({
     const reading = snapshot.metrics[id];
     return { label: shortLabels[id], value: formatMetric(id, reading), state: stateLabels[reading.state] };
   });
+  const countText = taskCounts.filter(({ value }) => value).map(({ label, value }) => `${label}${value}`).join("·");
 
   return (
     <View testID="insights-sidebar" style={{ gap: metricSection }}>
@@ -78,17 +79,18 @@ export function SidebarMetrics({
       </View>
       <MetricDivider theme={theme} />
       <View testID="insights-workflow-section" style={{ gap: metricRows }}>
-        <MetricRow>
-          <MetricText theme={theme} heading cell accessibilityRole="header">Trellis Task</MetricText>
-          <MetricText theme={theme} numeric cell testID="insights-task-counts"
-            accessibilityLabel={taskCounts.map(({ label, value, state }) => [label, value, state].filter(Boolean).join(" ")).join("，")}>
-            {taskCounts.every(({ value }) => value) ? taskCounts.map(({ value }) => value).join("/") :
-              taskCounts.filter(({ value }) => value).map(({ label, value }) => `${label} ${value}`).join(" · ")}
-          </MetricText>
-        </MetricRow>
-        <MetricText theme={theme} single testID="insights-current-task">
-          {snapshot.activeTaskDirectory === undefined ? "当前任务" : `当前任务: ${snapshot.activeTaskDirectory ?? "无"}`}
-        </MetricText>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 }}>
+          <MetricText theme={theme} heading accessibilityRole="header">Trellis Task Status</MetricText>
+          {!!countText && <View style={{ marginLeft: "auto", maxWidth: "100%" }}>
+            <MetricText theme={theme} numeric testID="insights-task-counts"
+              accessibilityLabel={taskCounts.map(({ label, value, state }) => [label, value, state].filter(Boolean).join(" ")).join("，")}>
+              {countText}
+            </MetricText>
+          </View>}
+        </View>
+        {snapshot.activeTaskDirectory && <MetricText theme={theme} single testID="insights-current-task">
+          {snapshot.activeTaskDirectory}
+        </MetricText>}
       </View>
     </View>
   );
