@@ -159,7 +159,7 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
         <MetricRow compact={narrow}>
           <MetricText theme={theme} cell>{label}</MetricText>
           {values.map((value, i) => <MetricText key={usageLabels[i]} theme={theme} numeric={!header}
-            align={i === 1 ? "left" : "right"} cell>{value}</MetricText>)}
+            align={header && i === 1 ? "left" : "right"} cell>{value}</MetricText>)}
         </MetricRow>
       </View>
     );
