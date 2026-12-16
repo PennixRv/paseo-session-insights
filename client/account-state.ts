@@ -1,7 +1,6 @@
 import type { AccountSnapshot } from "../shared/account.ts";
 
 const refreshMs = 60_000;
-const retainMs = 2 * refreshMs;
 type Enabled = Extract<AccountSnapshot, { state: "enabled" }>;
 const slots = ["quota", "subscription", "today", "week", "month"] as const;
 type Slot = typeof slots[number];
@@ -16,7 +15,6 @@ type Reading = {
   pending?: Promise<void>;
 };
 const available: AccountSnapshot = { state: "available" };
-const unavailable: AccountSnapshot = { state: "error" };
 const blank = (): Reading => ({ checkedAt: -Infinity, observedAt: -Infinity, showAccount: false, members: 0 });
 const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 
@@ -54,10 +52,9 @@ export function createAccountCache(clock = Date.now) {
         const value = reading.value ?? local.value;
         if (value?.state !== "enabled") return value;
         const now = clock();
-        if (now >= reading.observedAt + retainMs) return unavailable;
         const reset = now >= (value.quota.data?.window?.resetAt ?? Infinity) * 1000;
         const dayChanged = value.observedAt !== undefined && shanghaiDay.format(value.observedAt) !== shanghaiDay.format(now);
-        const stale = Number.isFinite(failedAt) && failedAt >= verifiedAt;
+        const stale = now >= reading.observedAt + refreshMs || failedAt >= reading.observedAt;
         if (!stale && !reset && !dayChanged) return value;
         // The external store must return the same object until the visible state changes.
         if (projection?.value !== value || projection.stale !== stale || projection.reset !== reset ||
@@ -70,10 +67,7 @@ export function createAccountCache(clock = Date.now) {
         if (binding === next) return;
         if (binding) reading.members--;
         for (const [key, previous] of accounts) {
-          const resetAt = previous.value?.state === "enabled" ? previous.value.quota.data?.window?.resetAt : undefined;
-          if (previous.members === 0 && clock() >= Math.max(previous.observedAt + retainMs, (resetAt ?? 0) * 1000)) {
-            accounts.delete(key);
-          }
+          if (previous.members === 0 && previous.value?.state !== "enabled") accounts.delete(key);
         }
         binding = next;
         reading = local;
@@ -81,7 +75,12 @@ export function createAccountCache(clock = Date.now) {
         if (binding) {
           reading = accounts.get(binding) ?? blank();
           reading.members++;
+          accounts.delete(binding);
           accounts.set(binding, reading);
+          for (const [key, previous] of accounts) {
+            if (accounts.size <= 128) break;
+            if (previous.members === 0) accounts.delete(key);
+          }
         }
       }
       function apply(next: AccountSnapshot) {
@@ -109,19 +108,19 @@ export function createAccountCache(clock = Date.now) {
           const timestamps = reading.slotAt;
           if (next.state === "enabled") {
             const fresh: Partial<Record<Slot, number>> = {};
+            const sourceAt = next.observedAt ?? now;
             function retain<K extends Slot>(key: K) {
               const value = next.state === "enabled" ? next[key] : undefined;
               if (value?.data !== undefined) {
-                if (value.state === "ready") fresh[key] = now;
+                if (value.state === "ready") fresh[key] = sourceAt;
                 return value;
               }
               const prior = previous?.state === "enabled" ? previous[key] : undefined;
               const at = timestamps?.[key];
               const usage = key === "today" || key === "week" || key === "month";
-              if (canRetain && value && value.state !== "ready" && prior?.data !== undefined &&
-                  at !== undefined && now < at + retainMs &&
-                  (!usage || shanghaiDay.format(at) === shanghaiDay.format(now))) {
-                fresh[key] = at;
+              if (canRetain && value?.state !== "ready" && prior?.data !== undefined &&
+                  (!usage || at !== undefined && shanghaiDay.format(at) === shanghaiDay.format(now))) {
+                if (at !== undefined) fresh[key] = at;
                 return { ...prior, state: "stale" as const };
               }
               return value;
@@ -175,17 +174,20 @@ export function createAccountCache(clock = Date.now) {
           if (reading.value?.state !== "enabled") return refreshMs;
           const now = clock();
           const nextRead = Math.max(reading.checkedAt, failedAt) + refreshMs;
-          const expires = reading.observedAt + retainMs;
           const reset = (reading.value.quota.data?.window?.resetAt ?? Infinity) * 1000;
           return Math.min(nextRead > now ? nextRead - now : refreshMs,
-            expires > now ? expires - now : Infinity, reset > now ? reset - now : Infinity);
+            reset > now ? reset - now : Infinity);
         },
         expiryDelay: () => {
           if (reading.value?.state !== "enabled") return Infinity;
           const now = clock();
           const reset = (reading.value.quota.data?.window?.resetAt ?? Infinity) * 1000 - now;
-          const expires = reading.observedAt + retainMs - now;
-          return Math.min(expires > 0 ? expires : Infinity, reset > 0 ? reset : Infinity);
+          const expires = reading.observedAt + refreshMs - now;
+          const day = shanghaiDay.format(now);
+          const observed = reading.value.observedAt;
+          const midnight = observed !== undefined && shanghaiDay.format(observed) === day ?
+            Date.parse(`${day}T00:00:00+08:00`) + 86_400_000 - now : Infinity;
+          return Math.min(expires > 0 ? expires : Infinity, reset > 0 ? reset : Infinity, midnight);
         },
         notify,
         refresh(statusOnly: boolean) {
@@ -230,7 +232,7 @@ export function createAccountCache(clock = Date.now) {
 }
 
 // Paseo evaluates one bundle per daemon. The binding shares readings only within this app runtime.
-const cacheKey = Symbol.for("paseo-session-insights/account-cache/v3");
+const cacheKey = Symbol.for("paseo-session-insights/account-cache/v4");
 const app = globalThis as typeof globalThis & { [cacheKey]?: ReturnType<typeof createAccountCache> };
 export const accountCache = app[cacheKey] ??= createAccountCache();
 export type AccountView = ReturnType<typeof accountCache.attach>;

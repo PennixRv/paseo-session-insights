@@ -44,24 +44,24 @@ export function MetricRow({ children }: { children: ReactNode }) {
   </View>;
 }
 
-export function MetricText({ theme, children, numeric = false, heading = false, small = false,
+export function MetricText({ theme, children, numeric = false, heading = false,
   single = false, cell = false, ...props }: {
-  theme: Theme; children: ReactNode; numeric?: boolean; heading?: boolean; small?: boolean;
+  theme: Theme; children: ReactNode; numeric?: boolean; heading?: boolean;
   single?: boolean; cell?: boolean;
 } & Pick<TextProps, "testID" | "accessibilityRole" | "accessibilityLabel" | "accessibilityLiveRegion">) {
-  const fontSize = small ? theme.fontSize?.sm ?? 12 : metricFontSize(theme);
+  const fontSize = metricFontSize(theme);
   return <Text {...props} numberOfLines={single ? 1 : undefined}
     style={{
       fontSize, lineHeight: Math.ceil(fontSize * 19 / 14),
-      color: heading ? metricHeadingColor(theme) : small ? theme.colors.foregroundMuted : theme.colors.foreground,
-      opacity: heading || small ? 1 : 0.85,
+      color: heading ? metricHeadingColor(theme) : theme.colors.foreground,
+      opacity: heading ? 1 : 0.85,
       fontWeight: "400",
       ...(numeric ? { textAlign: "right", fontVariant: ["tabular-nums"] } : {}),
       ...(cell ? { flex: 1, minWidth: 0 } : {}),
     }}>{children}</Text>;
 }
 
-export function MetricPair({ theme, label, value, description = `${label}，${value}`, testID }: {
+export function MetricPair({ theme, label, value, description = `${label}，${value || "暂无数据"}`, testID }: {
   theme: Theme; label: string; value: string; description?: string; testID?: string;
 }) {
   return <View testID={testID} accessible accessibilityLabel={description}

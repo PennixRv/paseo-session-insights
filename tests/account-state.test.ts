@@ -29,7 +29,7 @@ test("a remounted footer immediately restores the same daemon's account view and
   assert.equal(otherDaemon.snapshot(), undefined);
   assert.equal(otherDaemon.showAccount, false);
   now += 15_000;
-  assert.equal(view.snapshot(), account);
+  assert.equal(view.snapshot()?.state, "enabled");
   assert.deepEqual(await view.refresh(false), { state: "forbidden" });
   assert.deepEqual(view.snapshot(), { state: "forbidden" });
   view.dispose();
@@ -48,7 +48,7 @@ test("a cold refresh waits for a pending status check then publishes the full sn
   assert.equal(view.snapshot(), account);
 });
 
-test("a partial refresh preserves only still-trusted slots for the same account", async () => {
+test("a partial refresh retains same-account values beyond several retries", async () => {
   let now = 100;
   const binding = "a".repeat(64);
   const partial = { ...account, binding, today: { state: "rate-limited" } } satisfies AccountSnapshot;
@@ -61,10 +61,11 @@ test("a partial refresh preserves only still-trusted slots for the same account"
   assert(retained?.state === "enabled");
   assert.deepEqual(retained.today, { state: "stale", data: account.today.data });
   assert.equal(retained.quota, partial.quota);
-  now += 60_000;
-  const expired = await view.refresh(false);
-  assert(expired?.state === "enabled");
-  assert.deepEqual(expired.today, partial.today);
+  now += 240_000;
+  const repeated = await view.refresh(false);
+  assert(repeated?.state === "enabled");
+  assert.deepEqual(repeated.today, retained.today);
+  assert.equal(repeated.quota.data?.window?.used, 42);
   view.dispose();
 });
 
@@ -99,16 +100,17 @@ test("the first frame on another verified daemon shows the same account during r
   assert.equal(reads, 1);
 });
 
-test("a verified reconnect shows the recent reading, and failed refreshes keep it marked stale only within its limit", async () => {
+test("a verified reconnect retains subscription data and clears a reset or previous day", async () => {
   const start = Date.parse("2026-12-12T15:59:30Z");
   let now = start;
   const binding = "a".repeat(64);
   const source: AccountSnapshot = { ...account, binding, observedAt: start, quota: {
     state: "ready", data: { window: { used: 42, resetAt: start / 1000 + 40 }, cards: null },
-  } };
+  }, subscription: { state: "ready", data: "2026-12-31" } };
   const cache = createAccountCache(() => now);
   const initial = cache.attach(async only => only ? { state: "available", binding } : source);
   await initial.refresh(false);
+  assert.equal(initial.expiryDelay(), 30_000);
   initial.dispose();
   let reads = 0;
   const reconnect = cache.attach(async only => only ? { state: "available", binding } : (++reads, { state: "error" }));
@@ -129,11 +131,14 @@ test("a verified reconnect shows the recent reading, and failed refreshes keep i
   assert.equal(stale.quota.data?.window, null);
   assert.deepEqual(stale.today, { state: "stale", data: undefined });
   assert.equal(reads, 1);
-  now += 60_000;
-  assert.equal(reconnect.snapshot()?.state, "error");
+  now += 300_000;
+  const stillVisible = reconnect.snapshot();
+  assert(stillVisible?.state === "enabled");
+  assert.equal(stillVisible.subscription.data, "2026-12-31");
+  assert.equal(reconnect.quota(), undefined);
 });
 
-test("the capsule keeps the verified quota window during refresh, even after the overview expires", async () => {
+test("the capsule and overview keep the same verified quota window until reset or authorization loss", async () => {
   let now = 0;
   const cache = createAccountCache(() => now);
   const binding = "a".repeat(64);
@@ -148,7 +153,9 @@ test("the capsule keeps the verified quota window during refresh, even after the
   assert.equal(reopened.quota(), undefined);
   await reopened.probe();
   const pending = reopened.refresh(false);
-  assert.equal(reopened.snapshot()?.state, "error");
+  const before = reopened.snapshot();
+  assert(before?.state === "enabled");
+  assert.equal(before.quota.data?.window?.used, 42);
   assert.equal(reopened.quota()?.used, 42);
   resolve({ state: "forbidden", binding });
   await pending;
@@ -197,11 +204,11 @@ test("one daemon's failed probe does not suppress another daemon's account refre
   await offline.refresh(false);
   const stale = offline.snapshot();
   assert(stale?.state === "enabled" && stale.quota.state === "stale");
-  assert.equal(online.snapshot(), source);
+  assert.equal(online.snapshot()?.state, "enabled");
   await online.refresh(false);
   assert.equal(reads, 2);
   assert.equal(online.snapshot(), source);
-  assert.equal(offline.expiryDelay(), 120_000);
+  assert.equal(offline.expiryDelay(), 60_000);
 });
 
 test("one source changing its configured binding does not leave a concurrent view stuck on the old read", async () => {

@@ -6,8 +6,7 @@ const rateUnit = " tok/s";
 export const readingWidth = ["888ms", `88.8${rateUnit}`].join(readingSeparator);
 
 export function pillReadingText({ ttft, tps }: { ttft?: string; tps?: string }, prompt = false) {
-  return prompt && ttft === undefined && tps === undefined ? "指标" :
-    [ttft ?? "—", tps ?? "—"].join(readingSeparator);
+  return [ttft, tps].filter(Boolean).join(readingSeparator) || (prompt ? "指标" : "");
 }
 
 function compactReading(id: "ttft" | "tps", value: string) {
@@ -32,10 +31,10 @@ export function pillLabel(performance?: { ttft?: Metric; tps?: Metric }) {
   const descriptions = ["会话指标"];
   for (const id of ["ttft", "tps"] as const) {
     const reading = performance?.[id];
-    if (reading?.state !== "ready" && reading?.state !== "partial") continue;
+    if (!reading || !("value" in reading)) continue;
     const value = formatMetric(id, reading, true);
     readings[id] = compactReading(id, value);
-    descriptions.push(`${labels[id]} ${value}`);
+    descriptions.push(`${labels[id]} ${value}${reading.state === "stale" ? "（上次读数）" : ""}`);
   }
   return {
     ...readings,

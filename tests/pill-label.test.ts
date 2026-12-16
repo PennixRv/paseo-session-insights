@@ -15,7 +15,8 @@ test("the mobile pill shows only latency and speed in order with accessible labe
   });
   snapshot.metrics.ttft = { state: "stale", value: 4000 };
   assert.equal(pillLabel(snapshot.metrics).tps, "37.7 tok/s");
-  assert.equal(pillLabel(snapshot.metrics).ttft, undefined);
+  assert.equal(pillLabel(snapshot.metrics).ttft, "4s");
+  assert.match(pillLabel(snapshot.metrics).title, /4s（上次读数）/);
 });
 
 test("one compact reading group retains the usual precision and abbreviates exceptional values", () => {
@@ -34,7 +35,7 @@ test("one compact reading group retains the usual precision and abbreviates exce
   assert.match(pillLabel({ ttft: { state: "ready", value: 1200100 }, tps: { state: "ready", value: 99900 } }).title,
     /1200\.1s，流式输出速率 99900 tok\/s$/);
   assert.equal(pillReadingText({}, true), "指标");
-  assert.equal(pillReadingText({ tps: "0 tok/s" }, true), "—\u2009|\u20090 tok/s");
+  assert.equal(pillReadingText({ tps: "0 tok/s" }, true), "0 tok/s");
 });
 
 test("quota icon distinguishes unavailable, empty, partial and full", () => {

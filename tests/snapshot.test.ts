@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { copyFocusedSessionId, findFocusedAgent, sameTarget, type SessionBinding } from "../client/focus.ts";
 import { createSession } from "../client/session.ts";
+import { pillLabel, pillReadingText } from "../client/pill-label.ts";
 import { fixtureSnapshot } from "../server/fixture.ts";
 import { createSnapshotHandler, type Subject } from "../server/snapshot.ts";
 import { formatAccountTime, formatMetric } from "../shared/format.ts";
@@ -32,7 +33,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-test("success in one metric cannot erase or extend another metric's last reliable value", async () => {
+test("one metric can retain the last value while independent readings keep updating", async () => {
   let now = 1_000;
   const initial = fixtureSnapshot(now);
   const next = fixtureSnapshot(now);
@@ -41,14 +42,16 @@ test("success in one metric cannot erase or extend another metric's last reliabl
   const session = createSession(async () => sessionSnapshot(response), () => now);
   await session.refresh();
   response = next;
-  for (now of [8_000, 16_000, 24_000]) {
+  for (now of [8_000, 31_001, 300_000]) {
     await session.refresh();
     assert.deepEqual(session.current().metrics.cost, { ...initial.metrics.cost, state: "stale" });
     assert.equal(session.current().metrics.input.state, "ready");
   }
-  now = 31_001;
+  next.metrics.cost = { state: "forbidden" };
+  next.activeTaskDirectory = null;
   await session.refresh();
-  assert.deepEqual(session.current().metrics.cost, { state: "error" });
+  assert.deepEqual(session.current().metrics.cost, { state: "forbidden" });
+  assert.equal(session.current().activeTaskDirectory, null);
   session.dispose();
 });
 
@@ -75,11 +78,11 @@ test("account times use Shanghai dates across midnight and preserve date-only pr
   assert.equal(formatAccountTime("2026-12-17T16:05:00Z"), "12/18 00:05");
   assert.equal(formatAccountTime(time / 1000), "12/18 00:05");
   assert.equal(formatAccountTime("2026-12-18"), "12/18");
-  assert.equal(formatAccountTime(null), "—");
+  assert.equal(formatAccountTime(null), "");
 });
 
 test("formatter distinguishes missing, tiny values and zero", () => {
-  assert.equal(formatMetric("working", { state: "waiting" }, true), "—");
+  assert.equal(formatMetric("working", { state: "waiting" }, true), "");
   assert.equal(formatMetric("working", { state: "ready", value: 0 }, true), "0");
   assert.equal(formatMetric("cost", { state: "ready", value: [{ currency: "USD", amount: "0.00001" }] }, true), "<$0.01");
   assert.equal(formatMetric("cost", { state: "ready", value: [{ currency: "CRED", amount: "0.00001" }] }, true), "<$0.01");
@@ -227,33 +230,42 @@ test("manual refresh immediately starts one read even just after an automatic re
 });
 
 test("the capsule reopens with the last performance sample while the same session refreshes", async () => {
-  const initial = createSession(async () => fixtureSnapshot(1), Date.now, "continuity-session");
+  let now = 1;
+  const initial = createSession(async () => fixtureSnapshot(1), () => now, "continuity-session");
   await initial.refresh();
-  const sample = initial.performance();
-  assert.deepEqual(sample?.ttft, fixtureSnapshot(1).metrics.ttft);
+  const sample = pillReadingText(pillLabel(initial.current().metrics));
   initial.dispose();
 
+  now += 5 * 60_000;
   const delayed = deferred<ReturnType<typeof fixtureSnapshot>>();
   let response = delayed.promise;
-  const reopened = createSession(() => response, Date.now, "continuity-session");
+  const reopened = createSession(() => response, () => now, "continuity-session");
+  const label = () => pillReadingText(pillLabel(reopened.current().metrics));
   try {
-    assert.equal(reopened.performance(), sample);
+    assert.equal(label(), sample);
     const pending = reopened.refresh();
-    assert.equal(reopened.performance(), sample);
+    assert.equal(label(), sample);
     delayed.resolve(emptySnapshot("rate-limited"));
     await pending;
-    assert.equal(reopened.performance()?.ttft, sample?.ttft);
+    assert.equal(label(), sample);
     assert.equal(reopened.current().metrics.ttft.state, "stale");
+    assert.equal(reopened.current().activeTaskDirectory, initial.current().activeTaskDirectory);
+    reopened.setConnected(false);
+    assert.equal(label(), sample);
+    await reopened.refresh();
+    assert.equal(label(), sample);
+    reopened.setConnected(true);
     response = Promise.resolve(fixtureSnapshot(2));
     await reopened.refresh();
-    assert.equal(reopened.performance()?.ttft?.observedAt, 2);
+    assert.equal(reopened.current().metrics.ttft.observedAt, 2);
     reopened.invalidate("different-session");
-    assert.equal(reopened.performance(), undefined);
+    assert.equal(label(), "");
+    assert.equal(reopened.current().activeTaskDirectory, undefined);
     response = Promise.resolve(emptySnapshot("forbidden"));
     reopened.invalidate("continuity-session");
-    assert.equal(reopened.performance(), undefined);
+    assert.equal(label(), "");
     await reopened.refresh();
-    assert.equal(reopened.performance(), undefined);
+    assert.equal(label(), "");
   } finally {
     reopened.dispose();
   }
@@ -432,13 +444,13 @@ test("a removed or unauthorized session cannot restore a prior performance sampl
   await session.refresh();
   session.dispose(true);
   const removed = createSession(async () => emptySnapshot("unlinked"), Date.now, key);
-  assert.equal(removed.performance(), undefined);
+  assert.equal(pillReadingText(pillLabel(removed.current().metrics)), "");
   await removed.refresh();
   removed.dispose();
   const relinked = createSession(async () => fixtureSnapshot(2), Date.now, key);
-  assert.equal(relinked.performance(), undefined);
+  assert.equal(pillReadingText(pillLabel(relinked.current().metrics)), "");
   await relinked.refresh();
-  assert.equal(relinked.performance()?.ttft?.observedAt, 2);
+  assert.equal(relinked.current().metrics.ttft.observedAt, 2);
   relinked.dispose(true);
 });
 

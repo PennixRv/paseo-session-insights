@@ -215,7 +215,6 @@ export function installCollaboration(
       }
     }
 
-    const messageStyle = { color: colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 14 };
     const titleStyle = { color: colors.foreground, fontSize: theme.fontSize?.base ?? 15 };
     const statusTextStyle = { ...titleStyle, color: colors.foregroundMuted };
     const itemHeight = layout.compact ? 44 : 32;
@@ -224,7 +223,7 @@ export function installCollaboration(
     const action = (label: string, onPress: () => void, icon?: string) =>
       <TrackButton label={label} onPress={onPress} highlight={colors.surface2}
         style={{ minWidth: itemHeight, minHeight: itemHeight, paddingHorizontal: 8, justifyContent: "center", alignItems: "center", borderRadius: 6 }}>
-        {icon ? <Icon name={icon} size={pillIconSize} color={colors.foregroundMuted} /> : <Text style={messageStyle}>{label}</Text>}
+        {icon ? <Icon name={icon} size={pillIconSize} color={colors.foregroundMuted} /> : <Text style={statusTextStyle}>{label}</Text>}
       </TrackButton>;
 
     async function showHistoryPage(number: number) {
@@ -254,17 +253,13 @@ export function installCollaboration(
     const dRows = delegation?.rows ?? [];
     const page = historyPage?.thread === entry?.runtimeId ? historyPage : undefined;
     const tRows = (history ? page?.rows ?? team?.history ?? team?.rows : team?.rows) ?? [];
-    const entries = kind === "delegation" ? dRows.length : tRows.length;
     const closed = kind === "delegation" ? dRows.filter(dDone).length : (team?.history ?? tRows.filter(tDone)).length;
-    const warning = !entry?.runtimeId || !online ? view ? "暂无法更新，显示最近状态。" : "当前会话状态无法核对。"
-      : current?.refreshing ? "正在更新状态…"
-      : !view ? "正在读取…"
-      : current?.stale ? view.coverage === "unavailable" ? "暂无法读取状态。" : "暂无法更新，显示最近状态。"
-      : view.coverage === "unavailable" ? "暂无法读取状态。"
-      : view.coverage === "partial" ? "只读到部分状态。" : "";
     const dVisible = dRows.filter(row => history ? dDone(row) : !dDone(row));
     const tVisible = teamworkPanelRows(tRows, history).filter(row => !historyBatch || tBatch(row) === historyBatch);
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
+    const verifiedEmpty = !message && visibleCount === 0 && online && !current?.stale && view?.coverage === "complete";
+    const canRetry = online && observer && !current?.refreshing &&
+      (message || (!visibleCount && (current?.stale || view?.coverage === "unavailable")));
 
     return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
@@ -286,18 +281,18 @@ export function installCollaboration(
         {failure && <View style={{ padding: 8, gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
             <StatusMark mark="failed" colors={colors} />
-            <Text accessibilityLiveRegion="polite" style={[messageStyle, { flex: 1 }]}>{failure.text}</Text>
+            <Text accessibilityLiveRegion="polite" style={[statusTextStyle, { flex: 1 }]}>{failure.text}</Text>
           </View>
           {action("查看失败记录", () => {
             setHistoryPage(undefined); setHistoryBatch(failure.batch); setHistory(true); setFailure(undefined);
           })}
         </View>}
-        {!!(message || warning) && <View style={rowStyle}>
-          <Text accessibilityLiveRegion="polite" style={{ ...messageStyle, flex: 1 }}>{message || warning}</Text>
-          {online && observer && action("刷新", () => { setMessage(""); void observer.refresh(); })}
+        {!!(message || canRetry) && <View style={rowStyle}>
+          {!!message && <Text accessibilityLiveRegion="polite" style={{ ...statusTextStyle, flex: 1 }}>{message}</Text>}
+          {canRetry && action("刷新", () => { setMessage(""); void observer.refresh(); }, "RefreshCw")}
         </View>}
-        {!warning && visibleCount === 0 && <Text style={[messageStyle, { padding: 8 }]}>
-          {props.historyPage && history ? "没有已结束的记录" : "没有未结活动"}
+        {verifiedEmpty && <Text style={[statusTextStyle, { padding: 8 }]}>
+          {history ? "没有已结束的记录" : "没有未结活动"}
         </Text>}
         {kind === "delegation" ? dVisible.map(row => {
           const key = dKey(row);
@@ -327,14 +322,12 @@ export function installCollaboration(
         {(history || closed > 0) && <TrackButton label={history ? "查看未结活动" : `查看已结束（${closed}）`}
           highlight={colors.surface2} onPress={() => { setHistoryPage(undefined); setHistoryBatch(undefined); setHistory(!history); }} style={rowStyle}>
           <Icon name={history ? "List" : "History"} size={14} color={colors.foregroundMuted} />
-          <Text style={messageStyle}>{history ? "查看未结活动" : `查看已结束（${closed}）`}</Text>
+          <Text style={statusTextStyle}>{history ? "查看未结活动" : `查看已结束（${closed}）`}</Text>
         </TrackButton>}
-        {kind === "delegation" && delegation?.more && <Text style={messageStyle}>仅显示已核对的前 {entries} 项。</Text>}
-        {kind === "teamwork" && !history && team?.more && <Text style={messageStyle}>仅显示前 {entries} 项，胶囊计数含已核对的其他记录。</Text>}
         {kind === "teamwork" && history && !historyBatch && (page || team?.historyMore) &&
           <View style={[rowStyle, { justifyContent: "space-between" }]}>
             {page && !readingHistory && action("上一页", () => { void showHistoryPage(page.number - 1); })}
-            <Text accessibilityLiveRegion="polite" style={messageStyle}>
+            <Text accessibilityLiveRegion="polite" style={statusTextStyle}>
               {readingHistory ? "正在读取历史…" : `第 ${page?.number ?? 1} 页`}
             </Text>
             {(page?.more ?? team?.historyMore) && !readingHistory && action("下一页", () => { void showHistoryPage((page?.number ?? 1) + 1); })}
@@ -342,9 +335,9 @@ export function installCollaboration(
       </ScrollView>
       {selection && <View style={{ flex: 1, minHeight: 0 }}>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
-            {selected && <Text selectable style={messageStyle}>任务记录：{selected.evidence}</Text>}
-            {selected?.review?.headCommit && <Text selectable style={messageStyle}>提交：{selected.review.headCommit}</Text>}
-            {selected?.review && <Text style={messageStyle}>
+            {selected && <Text selectable style={statusTextStyle}>任务记录：{selected.evidence}</Text>}
+            {selected?.review?.headCommit && <Text selectable style={statusTextStyle}>提交：{selected.review.headCommit}</Text>}
+            {selected?.review && <Text style={statusTextStyle}>
               {selected.review.checks} 项检查记录 · {selected.review.limitations} 项限制 · {selected.review.remaining} 项未结
             </Text>}
         </ScrollView>
@@ -392,7 +385,7 @@ export function installCollaboration(
             const rowText = teamworkRowText(added[0], rows);
             const text = added.length === 1
               ? `${rowText.title}：${rowText.status}`
-              : `${added.length} 项工作结算失败，可在记录中查看。`;
+              : `${added.length} 项工作结算失败`;
             const notifyPanel = activePanels.get(observer);
             const batch = added.every(row => tBatch(row) === tBatch(added[0])) ? tBatch(added[0]) : undefined;
             if (notifyPanel) notifyPanel({ text, batch }); else toast.error(text);
@@ -421,8 +414,6 @@ export function installCollaboration(
               icon: <StatusMark mark={part.mark === "running" && (current?.stale || current?.railFallback || !online) ? "idle" : part.mark} colors={colors} />,
               text: part.count > 999 ? "999+" : String(part.count),
             })),
-            ...(uncertain ? [{ icon: <Icon name={current?.refreshing && online ? "Clock" : "CircleHelp"}
-              size={pillIconSize} color={colors.foregroundMuted} /> }] : []),
           ]} />;
       },
     })) : undefined;

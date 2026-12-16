@@ -11,10 +11,10 @@ const accountClock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai
 const tokenMillions = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function formatAccountTime(value: number | string | null | undefined): string {
-  if (value == null) return "—";
+  if (value == null) return "";
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(5).replace("-", "/");
   const time = new Date(typeof value === "number" ? value * 1000 : value);
-  if (!Number.isFinite(time.getTime())) return "—";
+  if (!Number.isFinite(time.getTime())) return "";
   return `${accountDate.format(time)} ${accountClock.format(time)}`;
 }
 
@@ -25,7 +25,7 @@ function compact(value: number): string {
 }
 
 export function formatMetric(id: MetricId, metric: Metric, summary = false): string {
-  if (!("value" in metric)) return "—";
+  if (!("value" in metric)) return "";
   const value = metric.value;
   if (Array.isArray(value)) {
     if (summary && value.length > 1) return "多币种";

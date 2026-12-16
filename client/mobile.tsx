@@ -89,18 +89,14 @@ export function installInsightsPill(
       const connected = online === undefined || online === "online";
       const account = useAccount(accountView, true, connected && refresh);
       const used = useSyncExternalStore(accountView.subscribe, accountView.quota)?.used;
-      const performance = session.performance();
-      const text = pillLabel(performance);
+      const text = pillLabel(snapshot.metrics);
       const hasReading = text.ttft !== undefined || text.tps !== undefined;
       const waiting = (snapshot.metrics.ttft.state === "loading" && !hasReading) ||
         (connected && (account === undefined || account.state === "available"));
       const previousQuota = !connected || account?.state !== "enabled" || account.quota.state === "stale";
       const quota = used !== undefined ?
         `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
-      const previousPerformance = performance && (!connected ||
-        (performance.ttft && performance.ttft !== snapshot.metrics.ttft) ||
-        (performance.tps && performance.tps !== snapshot.metrics.tps));
-      const description = `${text.title}${previousPerformance ? "（上次读取）" : ""}，${waiting ? "正在读取指标，" : ""}${quota}`;
+      const description = `${text.title}，${waiting ? "正在读取指标，" : ""}${quota}`;
       const graphic = mobile && waiting && used === undefined ? RunningRing :
         used === undefined ? "ChartNoAxesColumnIncreasing" : quotaIcon(used);
       const { foregroundMuted } = theme.colors;
