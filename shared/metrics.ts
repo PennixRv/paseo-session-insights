@@ -23,7 +23,7 @@ export const detailGroups = [
   { title: "本会话", ids: ["input", "output", "cachedInput", "cache", "compactions", "cost"] },
   { title: "最近流式请求样本", ids: ["ttft", "tps"] },
   { title: "Trellis 项目进度", ids: ["planning", "inProgress", "completed", "cancelled"] },
-  { title: "Trellis 团队协作", ids: ["working", "idle", "error", "ended"] },
+  { title: "Trellis 小队", ids: ["working", "idle", "error", "ended"] },
 ] as const satisfies readonly { title: string; ids: readonly MetricId[] }[];
 
 const finite = z.number().finite().nonnegative();

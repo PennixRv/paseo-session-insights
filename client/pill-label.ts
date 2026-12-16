@@ -1,12 +1,12 @@
 import { formatMetric } from "../shared/format.ts";
 import { labels, type Metric } from "../shared/metrics.ts";
 
-const readingSeparator = "\u2009|\u2009";
+const readingSeparator = "·";
 const rateUnit = " tok/s";
-export const readingWidth = ["888ms", `88.8${rateUnit}`].join(readingSeparator);
 
-export function pillReadingText({ ttft, tps }: { ttft?: string; tps?: string }, prompt = false) {
-  return [ttft, tps].filter(Boolean).join(readingSeparator) || (prompt ? "指标" : "");
+export function pillReadingText({ ttft, tps }: { ttft?: string; tps?: string }, used?: number) {
+  const quota = used === undefined ? undefined : formatMetric("cache", { state: "ready", value: used }, true);
+  return [quota, ttft, tps?.replace(rateUnit, "tok/s")].filter(Boolean).join(readingSeparator);
 }
 
 function compactReading(id: "ttft" | "tps", value: string) {
@@ -42,11 +42,17 @@ export function pillLabel(performance?: { ttft?: Metric; tps?: Metric }) {
   };
 }
 
-export function quotaIcon(used: number | undefined) {
-  const circumference = 2 * Math.PI * 6;
-  const track = used === undefined ? '<circle cx="8" cy="8" r="6" stroke-opacity="0.55" stroke-dasharray="2 2"/>' :
-    '<circle cx="8" cy="8" r="6" stroke-opacity="0.24"/>';
-  const fill = used === undefined || used === 0 ? "" : used === 100 ? '<circle cx="8" cy="8" r="6"/>' :
-    `<circle cx="8" cy="8" r="6" stroke-dasharray="${circumference * used / 100} ${circumference}" transform="rotate(-90 8 8)"/>`;
-  return { svg: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">${track}${fill}</svg>` };
+export function quotaTone(used: number | undefined, fresh: boolean) {
+  return used === undefined || !fresh ? "foregroundMuted"
+    : used >= 90 ? "statusDanger" : used >= 75 ? "statusWarning" : "statusSuccess";
+}
+
+export function quotaIcon(used: number | undefined, trackColor = "currentColor") {
+  const circle = 'cx="12" cy="12" r="8.6"';
+  const circumference = 2 * Math.PI * 8.6;
+  const track = `<circle ${circle} stroke="${trackColor}" ${used === undefined
+    ? 'stroke-opacity=".48" stroke-dasharray="2 2"' : 'stroke-opacity=".24"'}/>`;
+  const fill = used === undefined || used === 0 ? "" : used === 100 ? `<circle ${circle}/>` :
+    `<circle ${circle} stroke-dasharray="${circumference * used / 100} ${circumference}" transform="rotate(-90 12 12)"/>`;
+  return { svg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8">${track}${fill}</svg>` };
 }

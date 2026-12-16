@@ -1,7 +1,7 @@
 {
   "name": "paseo-session-insights",
   "private": true,
-  "version": "0.2.45",
+  "version": "0.2.46",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -12,7 +12,8 @@
     "index.server.tsx",
     "client/",
     "server/",
-    "shared/"
+    "shared/",
+    "licenses/"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",

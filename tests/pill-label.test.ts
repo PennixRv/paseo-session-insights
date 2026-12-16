@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
-import { pillLabel, pillReadingText, quotaIcon } from "../client/pill-label.ts";
+import { pillLabel, pillReadingText, quotaIcon, quotaTone } from "../client/pill-label.ts";
+import { collaborationIcons, innerPaths, statusRing, svg } from "../client/status-glyphs.ts";
 import { emptySnapshot } from "../shared/metrics.ts";
 
 test("the mobile pill shows only latency and speed in order with accessible labels", () => {
@@ -30,23 +31,40 @@ test("one compact reading group retains the usual precision and abbreviates exce
   ] as const) {
     const label = pillLabel({ ttft: { state: "ready", value: ms }, tps: { state: "ready", value: rate } });
     assert.deepEqual([label.ttft, label.tps], [ttft, tps]);
-    assert.equal(pillReadingText(label), `${ttft}\u2009|\u2009${tps}`);
+    assert.equal(pillReadingText(label), `${ttft}·${tps.replace(" tok/s", "tok/s")}`);
   }
   assert.match(pillLabel({ ttft: { state: "ready", value: 1200100 }, tps: { state: "ready", value: 99900 } }).title,
     /1200\.1s，流式输出速率 99900 tok\/s$/);
-  assert.equal(pillReadingText({}, true), "指标");
-  assert.equal(pillReadingText({ tps: "0 tok/s" }, true), "0 tok/s");
+  assert.equal(pillReadingText({}), "");
+  assert.equal(pillReadingText({ tps: "0 tok/s" }, 0), "0%·0tok/s");
+  assert.equal(pillReadingText({ ttft: "3.4s", tps: "37.3 tok/s" }, 42), "42%·3.4s·37.3tok/s");
+  assert.equal(pillReadingText({}, 42.37), "42.37%");
 });
 
 test("quota icon distinguishes unavailable, empty, partial and full", () => {
   for (const [percent, circles] of [[undefined, 1], [0, 1], [42.37, 2], [100, 2]] as const) {
     const icon = quotaIcon(percent);
     assert.equal(findSvgIconProblem(icon.svg), null);
-    assert.match(icon.svg, /viewBox="0 0 16 16"/);
+    assert.match(icon.svg, /viewBox="0 0 24 24".*stroke-width="2.8"/);
     assert.equal(icon.svg.match(/<circle /g)?.length, circles);
     assert.equal(icon.svg.includes('stroke-dasharray="2 2"'), percent === undefined);
     assert.equal(icon.svg.includes('transform="rotate'), percent === 42.37);
   }
+});
+
+test("quota colors change only at the accepted thresholds and stale quota is neutral", () => {
+  assert.deepEqual([undefined, 0, 74.99, 75, 89.99, 90, 100].map(value => quotaTone(value, true)),
+    ["foregroundMuted", "statusSuccess", "statusSuccess", "statusWarning", "statusWarning", "statusDanger", "statusDanger"]);
+  assert.equal(quotaTone(94, false), "foregroundMuted");
+});
+
+test("Paseo accepts capsule glyphs with the signal layer independent from its ring", () => {
+  for (const icon of [...Object.values(collaborationIcons), svg(statusRing),
+    ...Object.values(innerPaths).map(path => svg(`<path d="${path}"/>`))]) {
+    assert.equal(findSvgIconProblem(icon.svg), null);
+  }
+  assert.notEqual(collaborationIcons.delegation.svg, collaborationIcons.teamwork.svg);
+  assert(Object.values(innerPaths).every(path => !svg(`<path d="${path}"/>`).svg.includes("<circle")));
 });
 
 test("missing values are omitted while zero remains a valid reading", () => {

@@ -5,44 +5,22 @@ import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
-import { collaborationPill, delegationRowKey as dKey, delegationStages, newTeamworkFailures, selectedDelegationRow, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind, type CollaborationMark } from "./collaboration-presentation.ts";
+import { collaborationPill, delegationRowKey as dKey, delegationStages, newTeamworkFailures, selectedDelegationRow, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
-import { isLightSurface } from "./metric-grid.tsx";
-import { pillIconSize, RunningRing } from "./pill-style.tsx";
+import { pillIconSize } from "./pill-style.tsx";
+import { collaborationIcons } from "./status-glyphs.ts";
+import { StatusMark, statusColor } from "./status-mark.tsx";
 import { Capsule } from "./pill.tsx";
 
-const names = { delegation: "Paseo 协作", teamwork: "Trellis 团队协作" };
-const icons = { delegation: "Workflow", teamwork: "UsersRound" } as const;
+const names = { delegation: "Paseo 协作", teamwork: "Trellis 小队" };
 const tKey = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch, row.assignment, row.member]);
 const tBatch = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch]);
 const dDone = (row: DelegationActivityRow) => delegationStages[row.stage].terminal;
 const tDone = (row: TeamworkActivityRow) => teamworkStages[row.state].terminal;
 const quiet = () => () => {};
 const unset = () => undefined;
-
-type Colors = PluginHostProps["theme"]["colors"];
-const marks: Record<Exclude<CollaborationMark, "running">, { name: string; color: keyof Colors }> = {
-  blocked: { name: "CircleAlert", color: "statusWarning" },
-  review: { name: "ClipboardCheck", color: "accent" },
-  reconciling: { name: "Hourglass", color: "foregroundMuted" },
-  pending: { name: "Clock", color: "statusWarning" },
-  preparing: { name: "CirclePlus", color: "foregroundMuted" },
-  idle: { name: "CirclePause", color: "foregroundMuted" },
-  done: { name: "CircleCheck", color: "statusSuccess" },
-  failed: { name: "CircleX", color: "statusDanger" },
-};
-
-function StatusMark({ mark, colors }: { mark: CollaborationMark; colors: Colors }) {
-  const light = isLightSurface(colors.surface1);
-  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-    style={{ width: pillIconSize, height: pillIconSize, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-    {mark === "running" ? <RunningRing color={light ? "#146bad" : "#89c6ff"} singleArc /> :
-      <Icon name={marks[mark].name} size={pillIconSize}
-        color={mark === "review" ? light ? "#6b4094" : "#d4adff" : colors[marks[mark].color]} />}
-  </View>;
-}
 
 function TrackButton({ label, highlight, testID, busy, onPress, rowRef, style, children }: {
   label: string; highlight: string; testID?: string; busy?: boolean; onPress: () => void;
@@ -280,7 +258,7 @@ export function installCollaboration(
         contentContainerStyle={{ padding: 4 }}>
         {failure && <View style={{ padding: 8, gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-            <StatusMark mark="failed" colors={colors} />
+            <StatusMark mark="failed" colors={colors} fresh={online && !current?.stale} />
             <Text accessibilityLiveRegion="polite" style={[statusTextStyle, { flex: 1 }]}>{failure.text}</Text>
           </View>
           {action("查看失败记录", () => {
@@ -304,7 +282,7 @@ export function installCollaboration(
               label={`${row.title}，${details}，${canOpenChat ? "打开会话" : "查看工作包证据"}`}
               onPress={() => { void open(row, !canOpenChat); }} testID="delegation-activity-row" busy={opening === key}
               highlight={colors.surface2} style={[rowStyle, { flex: 1 }]}>
-            <StatusMark mark={status.mark === "running" && (current?.stale || !online) ? "idle" : status.mark} colors={colors} />
+            <StatusMark mark={status.mark} colors={colors} fresh={online && !current?.stale} active={!history && !selection} />
               <Text numberOfLines={1} style={[titleStyle, { flexShrink: 1, minWidth: 0 }]}>{row.title}</Text>
               <Text numberOfLines={1} style={[statusTextStyle, { flexShrink: 1 }]}>· {details}</Text>
             </TrackButton>
@@ -313,8 +291,8 @@ export function installCollaboration(
         }) : tVisible.map(row => {
           const { title, status } = teamworkRowText(row, tVisible);
           return <View key={tKey(row)} testID="teamwork-activity-row" style={rowStyle} accessible
-            accessibilityLabel={`${title}，${status}`}>
-            <StatusMark mark={row.state === "running" && (current?.stale || !online) ? "idle" : teamworkStages[row.state].mark} colors={colors} />
+            accessibilityLabel={`Trellis 队员，${title}，${status}`}>
+            <StatusMark mark={teamworkStages[row.state].mark} colors={colors} fresh={online && !current?.stale} active={!history} />
             <Text numberOfLines={1} style={[titleStyle, { flex: 1, minWidth: 0 }]}>{title}</Text>
             <Text numberOfLines={2} style={[statusTextStyle, { flexShrink: 1, maxWidth: "58%" }]}>· {status}</Text>
           </View>;
@@ -352,7 +330,7 @@ export function installCollaboration(
     return [
       client.addScreen({ id, title, Component: props => <Panel {...props} kind={kind} historyPage
         agentId={props.params.agentId ?? ""} workspaceId={props.params.workspaceId ?? ""} /> }),
-      client.addCommandCenterItem({ id, context: "agent", title, icon: icons[kind],
+      client.addCommandCenterItem({ id, context: "agent", title, icon: collaborationIcons[kind],
         onSelect: ({ agent, workspace, openScreen }) => openScreen({ screenId: id, params: {
           agentId: agent.id, workspaceId: workspace.id,
         } }) }),
@@ -396,6 +374,7 @@ export function installCollaboration(
           Boolean(current?.stale || current?.railFallback), online, current?.refreshing);
         if (!visible || !entry?.runtimeId) return null;
         const { parts, uncertain } = presentation ?? { parts: [], uncertain: false };
+        const fresh = online && !current?.stale && !current?.railFallback;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
           uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
         return <Capsule item={props} testID={`${kind}-pill`} label={label} anchoredOnCompact hidden={!presentation}
@@ -409,9 +388,10 @@ export function installCollaboration(
           }}
           onPress={() => { returnPosition.current = undefined; }}
           parts={[
-            { icon: <Icon name={icons[kind]} size={pillIconSize} color={colors.foregroundMuted} /> },
+            { icon: <Icon icon={collaborationIcons[kind]} size={pillIconSize} color={colors.foregroundMuted} /> },
             ...parts.map(part => ({
-              icon: <StatusMark mark={part.mark === "running" && (current?.stale || current?.railFallback || !online) ? "idle" : part.mark} colors={colors} />,
+              icon: <StatusMark mark={part.mark} colors={colors} fresh={fresh} active={!!presentation} />,
+              color: statusColor(part.mark, colors, fresh),
               text: part.count > 999 ? "999+" : String(part.count),
             })),
           ]} />;

@@ -1,15 +1,15 @@
 import type { PluginComposerPillItemProps, PluginPopoverProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, findNodeHandle, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { pillBody, pillIconSize, pillLabelStyle } from "./pill-style.tsx";
+import { AccessibilityInfo, Animated, findNodeHandle, Modal, Pressable, Text, useWindowDimensions, View } from "react-native";
+import { pillBody, pillIconSlot, pillLabelStyle } from "./pill-style.tsx";
 import { placePillPanel } from "./pill-placement.ts";
 
 type Props = PluginComposerPillItemProps;
 type Anchor = { x: number; y: number; width: number; height: number };
 type Content = (frame: Omit<PluginPopoverProps, "close"> & { close(restoreFocus?: boolean): void }) => ReactNode;
-type Part = { icon?: ReactNode; text?: string; measureAs?: string };
-const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 3 } as const;
+type Part = { icon?: ReactNode; text?: string; gap?: number; color?: string };
+const row = { flexDirection: "row", flexShrink: 0, alignItems: "center", gap: 4 } as const;
 
 export function Capsule({ item, label, testID, parts, content, restore, onPress, anchoredOnCompact, hidden, panelWidth, panelTitle }: {
   item: Props; label: string; testID: string; parts: readonly Part[]; content?: Content;
@@ -51,24 +51,16 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
   }
 
   const textStyle = pillLabelStyle(item.theme);
-  const reserved = parts.some(part => part.measureAs !== undefined);
-  const renderParts = (measuring: boolean) => parts.map(({ icon, text, measureAs }, index) =>
-    <View key={index} style={row}>
-      {measuring && icon ? <View style={{ width: pillIconSize, height: pillIconSize }} /> : icon}
-      {text !== undefined && <Text numberOfLines={1} style={textStyle}>{measuring ? measureAs ?? text : text}</Text>}
-    </View>);
-  // A sample only sizes the persistent metrics shell, not the visible row or neighboring pills.
-  const body = <>
-    {reserved && <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-      style={[row, { opacity: 0 }]}>
-      {renderParts(true)}
-    </View>}
-    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
-      testID={`${testID}-contents`} style={[row, reserved && StyleSheet.absoluteFill, { justifyContent: "center" }]}>
-      {renderParts(false)}
-    </View>
-  </>;
-  const chrome = pillBody(item.theme, reserved);
+  const body = <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden
+    testID={`${testID}-contents`} style={row}>
+    {parts.map(({ icon, text, gap = 0, color }, index) => <View key={index} style={[row, { gap }]}>
+      {icon && <View style={{ width: pillIconSlot, height: pillIconSlot, alignItems: "center", justifyContent: "center" }}>
+        {icon}
+      </View>}
+      {!!text && <Text numberOfLines={1} style={[textStyle, color ? { color } : undefined]}>{text}</Text>}
+    </View>)}
+  </View>;
+  const chrome = pillBody(item.theme);
   if (!content) return <View testID={testID} accessible accessibilityLabel={label} style={chrome}>{body}</View>;
   return <>
     {restore?.(open)}
@@ -132,7 +124,7 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children, panelWidth,
             fontSize: theme.fontSize?.sm ?? 13, fontWeight: "600", color: theme.colors.foreground }}>{panelTitle}</Text>}
           <Pressable ref={mountCloseButton} accessibilityRole="button" accessibilityLabel="关闭汇总" onPress={onClose}
             style={{ marginLeft: "auto", alignItems: "center", justifyContent: "center", minWidth: 36, minHeight: 36, borderRadius: 6 }}>
-            <Icon name="X" color={theme.colors.foregroundMuted} size={pillIconSize} />
+            <Icon name="X" color={theme.colors.foregroundMuted} size={16} />
           </Pressable>
         </View>
         <View style={{ flexShrink: 1, minHeight: 0 }}>{children}</View>

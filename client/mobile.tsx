@@ -7,11 +7,12 @@ import { formatMetric } from "../shared/format.ts";
 import { AccountMetrics, useAccount } from "./account.tsx";
 import type { AccountView } from "./account-state.ts";
 import { sameTarget, type SessionBinding } from "./focus.ts";
-import { pillLabel, pillReadingText, quotaIcon, readingWidth } from "./pill-label.ts";
+import { pillLabel, pillReadingText, quotaIcon, quotaTone } from "./pill-label.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 import { MetricDivider, MetricText, metricInset, metricSection, metricSheetBottom, useMetricGrid } from "./metric-grid.tsx";
-import { pillIconSize, RunningRing } from "./pill-style.tsx";
+import { pillIconSize } from "./pill-style.tsx";
+import { QuotaMark } from "./quota-mark.tsx";
 import { Capsule } from "./pill.tsx";
 
 type Entry = SessionBinding & { session: InsightSession };
@@ -68,8 +69,7 @@ export function installInsightsPill(
         if (entry) return <LivePill item={props} session={entry.session} content={content} />;
         return mobile && codex
           ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content} parts={[{
-            icon: <Icon name="ChartNoAxesColumnIncreasing" size={pillIconSize} color={props.theme.colors.foregroundMuted} />,
-            text: "指标", measureAs: readingWidth,
+            icon: <Icon icon={quotaIcon(undefined)} size={pillIconSize} color={props.theme.colors.foregroundMuted} />,
           }]} />
           : null;
       },
@@ -97,13 +97,11 @@ export function installInsightsPill(
       const quota = used !== undefined ?
         `${previousQuota ? "上次读取，" : ""}七日额度已用 ${formatMetric("cache", { state: "ready", value: used }, true)}` : "七日额度不可用";
       const description = `${text.title}，${waiting ? "正在读取指标，" : ""}${quota}`;
-      const graphic = mobile && waiting && used === undefined ? RunningRing :
-        used === undefined ? "ChartNoAxesColumnIncreasing" : quotaIcon(used);
       const { foregroundMuted } = theme.colors;
+      const reading = pillReadingText(text, used);
       return <Capsule item={item} testID="insights-static-pill" label={description} content={mobile ? content : undefined} parts={[{
-        icon: <Icon icon={graphic} size={pillIconSize} color={foregroundMuted} />,
-        text: pillReadingText(text, mobile),
-        measureAs: readingWidth,
+        icon: <QuotaMark used={used} color={theme.colors[quotaTone(used, !previousQuota)]} track={foregroundMuted} fresh={!previousQuota} />,
+        text: reading, gap: 4,
       }]} />;
     }
 
