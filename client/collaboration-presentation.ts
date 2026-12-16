@@ -18,25 +18,25 @@ export function selectedDelegationRow(
 
 // Like the native Subagents track, show what needs attention before working and waiting.
 export const delegationStages: Record<DelegationActivityRow["stage"], StagePresentation> = {
-  blocked: { label: "需处理", mark: "blocked" },
-  candidate: { label: "待验收", mark: "review" },
-  reconciling: { label: "待核销", mark: "reconciling" },
-  running: { label: "执行中", mark: "running" },
-  pending: { label: "等待接收", mark: "pending" },
-  preparing: { label: "准备中", mark: "preparing" },
-  integrated: { label: "已集成", mark: "done", terminal: true },
-  retained: { label: "已保全", mark: "idle", terminal: true },
+  blocked: { label: "协作待处理", mark: "blocked" },
+  candidate: { label: "结果待验收", mark: "review" },
+  reconciling: { label: "资源待核销", mark: "reconciling" },
+  running: { label: "协作执行中", mark: "running" },
+  pending: { label: "等待接收中", mark: "pending" },
+  preparing: { label: "协作准备中", mark: "preparing" },
+  integrated: { label: "结果已集成", mark: "done", terminal: true },
+  retained: { label: "现场已保全", mark: "idle", terminal: true },
 };
 
 export const teamworkStages: Record<TeamworkActivityRow["state"], StagePresentation> = {
-  needs_reconciliation: { label: "需恢复", mark: "blocked" },
-  awaiting_review: { label: "等待或审查报告", mark: "review" },
-  running: { label: "执行中", mark: "running" },
-  settling: { label: "结算中", mark: "reconciling" },
-  queued: { label: "排队", mark: "pending" },
-  idle: { label: "空闲", mark: "idle" },
-  settled: { label: "已结算", mark: "done", terminal: true },
-  settled_failed: { label: "结算失败", mark: "failed", terminal: true },
+  needs_reconciliation: { label: "队员待恢复", mark: "blocked" },
+  awaiting_review: { label: "报告待验收", mark: "review" },
+  running: { label: "队员执行中", mark: "running" },
+  settling: { label: "批次结算中", mark: "reconciling" },
+  queued: { label: "队员排队中", mark: "pending" },
+  idle: { label: "队员空闲中", mark: "idle" },
+  settled: { label: "工作已结算", mark: "done", terminal: true },
+  settled_failed: { label: "工作未通过", mark: "failed", terminal: true },
 };
 
 export function teamworkRowText(row: TeamworkActivityRow, neighbors: readonly TeamworkActivityRow[] = []) {
@@ -57,11 +57,15 @@ export function teamworkRowText(row: TeamworkActivityRow, neighbors: readonly Te
     : row.failure === "transport" ? "连接中断" : row.failure === "capacity" ? "容量不足"
     : row.failure === "unknown" ? "原因未核实" : undefined;
   const lifecycle = row.state === "awaiting_review"
-    ? row.report === "awaiting_review" ? "报告待审" : "报告处理中"
+    ? row.report === "awaiting_review" ? "报告待验收" : "报告处理中"
     : row.report === "accepted" ? "报告已接受" : teamworkStages[row.state].label;
+  const details = [report, reason, row.resumedFrom ? `续接自 ${row.resumedFrom.batch} / ${row.resumedFrom.attempt}` : undefined]
+    .filter(Boolean).join(" · ");
   return {
     title: suffix ? `${title} · ${suffix}` : title,
-    status: [lifecycle, report, reason].filter(Boolean).join(" · "),
+    lifecycle,
+    details,
+    status: [lifecycle, details].filter(Boolean).join(" · "),
   };
 }
 
@@ -102,13 +106,28 @@ function activeSegments<S extends string>(stages: Record<S, StagePresentation>, 
   });
 }
 
-export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean, refreshing = false) {
+export function lastVerifiedActivity(kind: CollaborationKind, value?: Collaboration) {
+  const at = value?.[kind].observedAt;
+  if (at === undefined || activityCoverage(kind, value) !== "complete") return undefined;
+  const parts = kind === "delegation"
+    ? activeSegments(delegationStages, value?.delegation.counts)
+    : activeSegments(teamworkStages, value?.teamwork.counts);
+  return { at, text: parts.map(part => `${part.label} ${part.count}`).join(" · ") || "没有未结活动" };
+}
+
+export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean, _refreshing = false) {
   const view = value?.[kind];
   if (!view) return null;
   const parts = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
-  // Readiness and transport errors belong in the panel unless there is activity to annotate.
+  const uncertain = activityCoverage(kind, value) !== "complete" || stale || !online;
   if (!parts.length || kind === "teamwork" && parts.every(part => part.mark === "idle")) return null;
-  return { parts, uncertain: view.coverage !== "complete" || stale || !online || refreshing };
+  return { parts: uncertain ? [] : parts, uncertain };
+}
+
+export function activityCoverage(kind: CollaborationKind, value?: Collaboration) {
+  if (kind === "teamwork" && value?.teamwork.coverage !== "unavailable")
+    return value?.teamwork.activeCoverage ?? "partial";
+  return value?.[kind].coverage ?? "unavailable";
 }

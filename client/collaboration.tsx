@@ -5,7 +5,7 @@ import { copyText, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
-import { collaborationPill, delegationRowKey as dKey, delegationStages, newTeamworkFailures, selectedDelegationRow, teamworkDisplayTitles, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind } from "./collaboration-presentation.ts";
+import { activityCoverage, collaborationPill, delegationRowKey as dKey, delegationStages, lastVerifiedActivity, newTeamworkFailures, selectedDelegationRow, teamworkDisplayTitles, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
@@ -99,7 +99,6 @@ export function installCollaboration(
     const { kind, theme, layout, close } = props;
     const { colors } = theme;
     const { observer, current, entry, online } = useReading(props, kind);
-    const view = current?.value?.[kind];
     const delegation = current?.value?.delegation;
     const team = current?.value?.teamwork;
     const [history, setHistory] = useState(Boolean(props.historyPage) ||
@@ -123,6 +122,9 @@ export function installCollaboration(
     const toast = useToast();
     const { height } = useWindowDimensions();
     const panelHeight = layout.compact ? Math.min(580, Math.floor(height * 0.65)) : Math.min(440, Math.floor(height * 0.65));
+    const liveCoverage = activityCoverage(kind, current?.value);
+    const liveVerified = online && !current?.stale && liveCoverage === "complete";
+    const remembered = !liveVerified ? lastVerifiedActivity(kind, current?.lastVerified) : undefined;
     useEffect(() => {
       liveness.current = true;
       return () => { liveness.current = false; };
@@ -144,6 +146,10 @@ export function installCollaboration(
       setOpening(undefined);
       listOffset.current = 0;
     }, [observer, props.historyPage, props.position]);
+    useEffect(() => {
+      if (close && !history && liveVerified && current?.value &&
+          !collaborationPill(kind, current.value, false, true)) close(false);
+    }, [close, current?.value, history, kind, liveVerified]);
 
     function back() {
       if (selected && dDone(selected)) setHistory(true);
@@ -158,7 +164,7 @@ export function installCollaboration(
 
     async function open(row: DelegationActivityRow, evidence = false) {
       if (pressing.current) return;
-      if (evidence || !row.conversation || !observer || !online || current?.stale) {
+      if (evidence || !row.conversation || !observer || !liveVerified) {
         setSelection({ key: dKey(row), controller: delegation?.controller ?? null });
         return;
       }
@@ -172,7 +178,8 @@ export function installCollaboration(
         const verified = checked.delegation;
         const latest = verified.controller === delegation?.controller
           ? verified.rows.find(item => dKey(item) === dKey(row)) : undefined;
-        if (checked.thread !== entry?.runtimeId || !verified.controller || !latest?.conversation ||
+        if (checked.thread !== entry?.runtimeId || verified.coverage !== "complete" ||
+            !verified.controller || !latest?.conversation ||
             latest.conversation.agentId !== row.conversation.agentId ||
             latest.conversation.workspaceId !== row.conversation.workspaceId) {
           setMessage("会话绑定已变更或暂不可核对。");
@@ -222,7 +229,7 @@ export function installCollaboration(
         }
         setMessage("");
         setHistoryPage({ number, thread: result.thread, rows: result.teamwork.history,
-          more: result.teamwork.historyMore === true, coverage: result.teamwork.coverage });
+          more: result.teamwork.historyMore === true, coverage: result.teamwork.historyCoverage ?? "unavailable" });
         list.current?.scrollTo({ y: 0, animated: false });
       } catch {
         if (liveness.current) setMessage("暂时无法读取这一页历史。");
@@ -239,15 +246,19 @@ export function installCollaboration(
     const tVisible = teamworkPanelRows(tRows, history).filter(row => !historyBatch || tBatch(row) === historyBatch);
     const tTitles = teamworkDisplayTitles(tVisible);
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
-    const coverage = history && kind === "teamwork" && (page || historyBatch)
-      ? page?.coverage : view?.coverage;
+    const coverage = history && kind === "teamwork" ?
+      (page || historyBatch ? page?.coverage : team?.historyCoverage) : liveCoverage;
     const verifiedEmpty = !message && !readingHistory && visibleCount === 0 && online &&
       !current?.stale && !current?.refreshing && coverage === "complete";
     const canRetry = online && observer && !current?.refreshing && !readingHistory &&
       (message || !verifiedEmpty && !visibleCount);
-    const emptyStatus = !visibleCount && !verifiedEmpty ? !online ? "状态暂不可用" :
-      readingHistory || current?.refreshing ? "正在读取" :
-        !coverage || coverage === "unavailable" ? "状态暂不可用" : "状态尚未完整核对" : undefined;
+    const incomplete = !online || current?.stale || coverage !== "complete";
+    const status = !verifiedEmpty && incomplete ? !online ? "状态不可用" :
+      readingHistory || !current?.value && current?.refreshing ? "正在核对中" :
+        !coverage || coverage === "unavailable" ? "状态不可用" : "核对未完成" : undefined;
+    const divider = (index: number, length: number) => index + 1 < length
+      ? { borderBottomWidth: 1, borderBottomColor: colors.border } : undefined;
+    const rowTitleStyle = { ...titleStyle, minWidth: 0, overflowWrap: "anywhere" } as const;
 
     return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
@@ -276,50 +287,59 @@ export function installCollaboration(
             if (failure.batch) void showHistoryPage(1, failure.batch);
           })}
         </View>}
-        {!!(message || emptyStatus || canRetry) && <View style={rowStyle}>
-          {!!(message || emptyStatus) && <Text accessibilityLiveRegion="polite" style={{ ...statusTextStyle, flex: 1 }}>
-            {message || emptyStatus}</Text>}
+        {!!(message || status || canRetry) && <View style={rowStyle}>
+          {!!(message || status) && <Text accessibilityLiveRegion="polite" style={{ ...statusTextStyle, flex: 1 }}>
+            {message || status}</Text>}
           {canRetry && action("刷新", () => {
             setMessage("");
             if (history && kind === "teamwork" && (page || historyBatch)) void showHistoryPage(page?.number ?? 1);
             else void observer.refresh();
           }, "RefreshCw")}
         </View>}
+        {remembered && <View style={{ paddingHorizontal: 8, paddingVertical: 4, gap: 2 }}>
+          <Text style={statusTextStyle}>最近核对：{new Date(remembered.at).toLocaleString()}</Text>
+          <Text style={statusTextStyle}>{remembered.text}</Text>
+        </View>}
         {verifiedEmpty && <Text style={[statusTextStyle, { padding: 8 }]}>
           {history ? "没有已结束的记录" : "没有未结活动"}
         </Text>}
-        {kind === "delegation" ? dVisible.map(row => {
+        {kind === "delegation" ? dVisible.map((row, index) => {
           const key = dKey(row);
           const status = delegationStages[row.stage];
-          const canOpenChat = Boolean(row.conversation && delegation?.controller && online && !current?.stale);
+          const canOpenChat = Boolean(row.conversation && delegation?.controller && liveVerified);
           const details = `${status.label}${row.archived ? "，会话已归档" : ""}`;
-          return <View key={key} style={{ flexDirection: "row", alignItems: "center" }}>
+          return <View key={key} style={[{ flexDirection: "row", alignItems: "center" }, divider(index, dVisible.length)]}>
             <TrackButton rowRef={element => { if (element) rowRefs.current.set(key, element); else rowRefs.current.delete(key); }}
               label={`${row.title}，${details}，${canOpenChat ? "打开会话" : "查看工作包证据"}`}
               onPress={() => { void open(row, !canOpenChat); }} testID="delegation-activity-row" busy={opening === key}
               highlight={colors.surface2} style={[rowStyle, { flex: 1 }]}>
-            <StatusMark mark={status.mark} colors={colors} fresh={online && !current?.stale} active={!history && !selection} />
-              <Text numberOfLines={1} style={[titleStyle, { flex: 1, minWidth: 0 }]}>{row.title}</Text>
-              <Text numberOfLines={2} style={[statusTextStyle, { flexShrink: 1, maxWidth: "58%", textAlign: "right" }]}>{details}</Text>
+              <StatusMark mark={status.mark} colors={colors} fresh={liveVerified} active={liveVerified && !history && !selection} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={rowTitleStyle}>{row.title}</Text>
+                {row.archived && <Text style={statusTextStyle}>会话已归档</Text>}
+              </View>
+              <Text style={[statusTextStyle, { flexShrink: 0, textAlign: "right" }]}>{status.label}</Text>
             </TrackButton>
             {canOpenChat && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
           </View>;
-        }) : tVisible.map(row => {
-          const { status } = teamworkRowText(row);
+        }) : tVisible.map((row, index) => {
+          const { lifecycle, details } = teamworkRowText(row);
           const { title, ordinal, detail } = tTitles.get(row)!;
           const copyId = row.codexSessionId;
-          const titleText = <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-            <Text numberOfLines={1} style={[titleStyle, { flex: 1, minWidth: 0 }]}>{title}</Text>
-            {!!ordinal && <Text style={statusTextStyle}>{`#${ordinal}`}</Text>}
+          const titleText = <View>
+            <Text style={rowTitleStyle}>{title}{ordinal ? ` #${ordinal}` : ""}</Text>
+            {!!details && <Text style={[rowTitleStyle, { color: colors.foregroundMuted }]}>{details}</Text>}
           </View>;
-          return <View key={tKey(row)} testID="teamwork-activity-row" style={rowStyle}>
-            <StatusMark mark={teamworkStages[row.state].mark} colors={colors} fresh={online && !current?.stale} active={!history} />
-            {copyId && entry && online && !current?.stale && !readingHistory ? <TrackButton testID="teamwork-copy-session-id"
+          const canCopy = online && !current?.stale && coverage === "complete" && !readingHistory;
+          return <View key={tKey(row)} testID="teamwork-activity-row" style={[rowStyle, divider(index, tVisible.length)]}>
+            <StatusMark mark={teamworkStages[row.state].mark} colors={colors} fresh={liveVerified} active={liveVerified && !history} />
+            {copyId && entry && canCopy ? <TrackButton testID="teamwork-copy-session-id"
               label={`复制 ${detail} 的 Codex 会话 ID`} highlight={colors.surface2} style={{ flex: 1, minWidth: 0 }}
               onPress={() => {
                 const matching = history ? page?.rows ?? observer?.get().value?.teamwork.history :
                   observer?.get().value?.teamwork.rows;
                 if (getEntry(props.agentId) !== entry || observer?.get().stale ||
+                    activityCoverage("teamwork", observer?.get().value) !== "complete" ||
                     !matching?.some(latest => tKey(latest) === tKey(row) &&
                       latest.attempt === row.attempt && latest.codexSessionId === copyId)) {
                   toast.error("当前会话已不可用"); return;
@@ -327,7 +347,7 @@ export function installCollaboration(
                 void copyText(copyId).then(() => toast.show("已复制会话 ID"), () => toast.error("无法复制会话 ID"));
               }}>{titleText}</TrackButton> : <View style={{ flex: 1, minWidth: 0 }}
                 accessible accessibilityLabel={detail}>{titleText}</View>}
-            <Text numberOfLines={2} style={[statusTextStyle, { flexShrink: 1, maxWidth: "58%", textAlign: "right" }]}>{status}</Text>
+            <Text style={[statusTextStyle, { flexShrink: 0, textAlign: "right" }]}>{lifecycle}</Text>
           </View>;
         })}
         {(history || closed > 0) && <TrackButton label={history ? "查看未结活动" : `查看已结束（${closed}）`}
@@ -390,11 +410,11 @@ export function installCollaboration(
         useEffect(() => {
           const view = current?.value?.teamwork;
           if (kind !== "teamwork" || !observer || !visible || !online || current?.stale ||
-              !view || view.coverage === "unavailable") return;
+              !view || view.historyCoverage !== "complete") return;
           const rows = view.history ?? view.rows;
           const previous = seenFailures.get(observer);
           const state = previous ?? { since: view.scanStartedAt ?? view.observedAt, seen: new Set<string>() };
-          const failures = newTeamworkFailures(rows, state.since, view.coverage === "complete", state.seen);
+          const failures = newTeamworkFailures(rows, state.since, true, state.seen);
           seenFailures.set(observer, state);
           const added = previous ? failures : view.scanStartedAt === undefined ? [] :
             failures.filter(row => row.endedAt !== undefined);
@@ -409,11 +429,13 @@ export function installCollaboration(
           }
         }, [current, kind, observer, online, toast, visible]);
         const { colors } = props.theme;
-        const presentation = collaborationPill(kind, current?.railFallback ?? current?.value,
-          Boolean(current?.stale || current?.railFallback), online, current?.refreshing);
+        const fallback = current?.stale || activityCoverage(kind, current?.value) !== "complete"
+          ? current?.lastVerified : undefined;
+        const presentation = collaborationPill(kind, fallback ?? current?.value,
+          Boolean(current?.stale || fallback), online);
         if (!visible || !entry?.runtimeId) return null;
         const { parts, uncertain } = presentation ?? { parts: [], uncertain: false };
-        const fresh = online && !current?.stale && !current?.railFallback;
+        const fresh = online && !uncertain;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
           uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
         return <Capsule item={props} testID={`${kind}-pill`} label={label} hidden={!presentation}
@@ -431,7 +453,7 @@ export function installCollaboration(
             }} /> : undefined}
           content={frame => {
             const position = returnPosition.current;
-            return <Panel {...frame} agentId={props.agentId} workspaceId={props.workspaceId}
+            return <Panel {...frame} close={frame.close} agentId={props.agentId} workspaceId={props.workspaceId}
             kind={kind} position={position} />;
           }}
           onPress={() => { returnPosition.current = undefined; }}

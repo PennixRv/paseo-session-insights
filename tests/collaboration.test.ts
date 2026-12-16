@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { observeCollaboration } from "../client/collaboration-state.ts";
-import { collaborationPill, delegationRowKey, newTeamworkFailures, selectedDelegationRow, teamworkPanelRows, teamworkRowText } from "../client/collaboration-presentation.ts";
+import { activityCoverage, collaborationPill, delegationRowKey, delegationStages, lastVerifiedActivity, newTeamworkFailures, selectedDelegationRow, teamworkPanelRows, teamworkRowText, teamworkStages } from "../client/collaboration-presentation.ts";
 import { createCollaborationReader } from "../server/collaboration.ts";
 import { unavailableCollaboration } from "../shared/collaboration.ts";
 
@@ -14,7 +14,7 @@ const digest = "2".repeat(64);
 
 test("terminal states never keep either activity pill on the rail; a new run restores it", () => {
   const value = unavailableCollaboration(start.thread);
-  value.delegation.coverage = value.teamwork.coverage = "complete";
+  value.delegation.coverage = value.teamwork.coverage = value.teamwork.activeCoverage = "complete";
   value.delegation.counts.integrated = 2;
   value.delegation.counts.retained = 1;
   value.teamwork.counts.settled = 8;
@@ -42,7 +42,7 @@ test("terminal states never keep either activity pill on the rail; a new run res
 
 test("history and empty or unverified reads never add an activity pill", () => {
   const value = unavailableCollaboration(start.thread);
-  value.delegation.coverage = value.teamwork.coverage = "complete";
+  value.delegation.coverage = value.teamwork.coverage = value.teamwork.activeCoverage = "complete";
   value.delegation.more = value.teamwork.more = true;
   value.teamwork.counts.settled = 128;
   value.teamwork.counts.idle = 4;
@@ -53,31 +53,33 @@ test("history and empty or unverified reads never add an activity pill", () => {
   assert.equal(collaborationPill("teamwork", undefined, false, false), null);
   value.delegation.coverage = "partial";
   assert.equal(collaborationPill("delegation", value, false, true), null);
-  value.teamwork.coverage = "partial";
+  value.teamwork.coverage = value.teamwork.activeCoverage = "partial";
   assert.equal(collaborationPill("teamwork", value, false, true), null);
 });
 
 test("offline and stale readings never advertise cached counts as live work", () => {
   const value = unavailableCollaboration(start.thread);
-  value.delegation.coverage = value.teamwork.coverage = "complete";
+  value.delegation.coverage = value.teamwork.coverage = value.teamwork.activeCoverage = "complete";
   value.delegation.counts.running = 2;
   value.teamwork.counts.awaiting_review = 3;
   for (const kind of ["delegation", "teamwork"] as const) {
     assert.equal(collaborationPill(kind, value, false, true)?.parts.length, 1);
-    assert.equal(collaborationPill(kind, value, true, true)?.parts.length, 1);
+    assert.equal(collaborationPill(kind, value, true, true)?.parts.length, 0);
     assert.equal(collaborationPill(kind, value, true, true)?.uncertain, true);
     assert.equal(collaborationPill(kind, value, false, false)?.uncertain, true);
+    assert.match(lastVerifiedActivity(kind, value)!.text, / [23]$/);
   }
 });
 
-test("Teamwork rows display only the name and lifecycle", () => {
+test("both panels separate five-character lifecycle labels from dynamic information", () => {
   const row = { scope: "project", project: "project", channel: "review", generation: "1", revision: 1,
     batch: "review", assignment: "组件审查", member: "reviewer", state: "awaiting_review" } as const;
-  assert.deepEqual(teamworkRowText(row), { title: "组件审查", status: "报告处理中" });
-  assert.equal(teamworkRowText({ ...row, report: "awaiting_review" }).status, "报告待审");
+  assert.deepEqual(teamworkRowText(row), { title: "组件审查", status: "报告处理中", lifecycle: "报告处理中", details: "" });
+  assert.equal(teamworkRowText({ ...row, report: "awaiting_review" }).status, "报告待验收");
   assert.equal(teamworkRowText({ ...row, state: "settled", report: "accepted" }).status, "报告已接受");
-  assert.deepEqual(teamworkRowText({ ...row, assignment: null, member: null, state: "settling" }),
-    { title: "review", status: "结算中" });
+  assert.equal(teamworkRowText({ ...row, assignment: null, member: null, state: "settling" }).lifecycle, "批次结算中");
+  for (const stage of [...Object.values(delegationStages), ...Object.values(teamworkStages)])
+    assert.equal([...stage.label].length, 5, stage.label);
   const settled = { ...row, state: "settled" } as const;
   const failed = { ...row, state: "settled_failed" } as const;
   assert.deepEqual(teamworkPanelRows([row, settled, failed], false), [row]);
@@ -99,7 +101,7 @@ test("a proven failure in a partial history is shown once, without replaying old
 
 test("remount preserves only exact-binding activity counts until fresh settlement", async () => {
   const active = unavailableCollaboration(start.thread);
-  active.teamwork.coverage = active.delegation.coverage = "complete";
+  active.teamwork.coverage = active.delegation.coverage = active.teamwork.activeCoverage = "complete";
   active.teamwork.counts.running = 2;
   active.delegation.counts.running = 1;
   const first = observeCollaboration(start.thread, async () => active, 5000, "same-target");
@@ -108,15 +110,15 @@ test("remount preserves only exact-binding activity counts until fresh settlemen
   detach();
   first.dispose(false);
   const complete = unavailableCollaboration(start.thread);
-  complete.teamwork.coverage = complete.delegation.coverage = "complete";
+  complete.teamwork.coverage = complete.delegation.coverage = complete.teamwork.activeCoverage = "complete";
   const reopened = observeCollaboration(start.thread, async () => complete, 5000, "same-target");
   const other = observeCollaboration(start.thread, async () => complete, 5000, "different-target");
   assert.equal(other.get().value, undefined);
   const cached = reopened.get();
   assert.equal(cached.refreshing, true);
   for (const kind of ["teamwork", "delegation"] as const) {
-    assert.equal(cached.value?.[kind].rows.length, 0);
-    assert.equal(collaborationPill(kind, cached.value, cached.stale, true, cached.refreshing)?.parts[0].mark, "running");
+    assert.equal(cached.lastVerified?.[kind].rows.length, 0);
+    assert.deepEqual(collaborationPill(kind, cached.lastVerified, cached.stale, true), { parts: [], uncertain: true });
   }
   const close = reopened.attach();
   const fresh = await reopened.refresh();
@@ -132,8 +134,10 @@ test("both rails stay quiet across zero, interrupted polls and reconnects, and o
     const zero = unavailableCollaboration(start.thread);
     zero.delegation.controller = "parent";
     zero[kind].coverage = "complete";
+    zero.teamwork.activeCoverage = "complete";
     const partial = structuredClone(zero);
     partial[kind].coverage = "partial";
+    partial.teamwork.activeCoverage = "partial";
     const active = structuredClone(zero);
     active[kind].counts.running = 1;
     const unavailable = unavailableCollaboration(start.thread);
@@ -141,8 +145,8 @@ test("both rails stay quiet across zero, interrupted polls and reconnects, and o
     const observer = observeCollaboration(start.thread, async () => replies.shift()!, 2000, `idle-regression-${kind}`, kind);
     const rail = () => {
       const reading = observer.get();
-      return collaborationPill(kind, reading.railFallback ?? reading.value,
-        Boolean(reading.stale || reading.railFallback), true, reading.refreshing);
+      const fallback = reading.stale || activityCoverage(kind, reading.value) !== "complete" ? reading.lastVerified : undefined;
+      return collaborationPill(kind, fallback ?? reading.value, Boolean(reading.stale || fallback), true);
     };
     const detach = observer.attach();
     try {
@@ -158,7 +162,7 @@ test("both rails stay quiet across zero, interrupted polls and reconnects, and o
       assert.equal(observer.get().value?.[kind].counts.running, 0);
       assert.equal(rail()?.uncertain, true);
       await observer.refresh();
-      assert.equal(rail()?.parts[0].count, 1);
+      assert.deepEqual(rail(), { parts: [], uncertain: true });
       await observer.refresh();
       assert.equal(rail(), null);
       observer.setForeground(false);

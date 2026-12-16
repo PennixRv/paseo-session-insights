@@ -19,6 +19,7 @@ const teamworkRow = z.object({
     state: z.enum(teamworkStates),
     attempt: id.optional(),
     codexSessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
+    resumedFrom: z.object({ batch: id, attempt: id }).optional(),
     report: z.enum(["missing", "invalid", "awaiting_review", "accepted", "unknown"]).optional(),
     failure: z.enum(["capacity", "transport", "rate_limit", "unavailable", "policy", "permission", "unknown"]).optional(),
     endedAt: stamp.optional(),
@@ -26,6 +27,8 @@ const teamworkRow = z.object({
 export const teamworkSource = z.object({
   version: z.literal(2), owner: id, observedAt: stamp, coverage: z.enum(["complete", "partial"]),
   scanStartedAt: stamp.optional(),
+  activeCoverage: z.enum(["complete", "partial"]).optional(),
+  historyCoverage: z.enum(["complete", "partial"]).optional(),
   counts: teamworkCounts, more: z.boolean(),
   rows: z.array(teamworkRow).max(128),
   history: z.array(teamworkRow).max(128).optional(),

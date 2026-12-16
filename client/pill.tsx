@@ -1,4 +1,5 @@
 import type { PluginComposerPillItemProps, PluginPopoverProps } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Animated, findNodeHandle, Modal, Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { pillBody, pillIconSlot, pillLabelStyle } from "./pill-style.tsx";
@@ -30,6 +31,12 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
     if (restoreFocus) requestAnimationFrame(() => focusControl(button.current));
   }
   useEffect(() => () => { opened.current = false; }, []);
+  useEffect(() => {
+    if (!hidden) return;
+    opened.current = false;
+    setAnchor(undefined);
+    setHovered(false);
+  }, [hidden]);
   useEffect(() => {
     if (!anchor || Platform.OS !== "web") return;
     const node = button.current as unknown as HTMLElement | null;
@@ -96,7 +103,7 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
   if (!content) return <View testID={testID} accessible accessibilityLabel={label} style={chrome}>{body}</View>;
   return <>
     {restore?.(open)}
-    {(!hidden || anchor) && <Pressable ref={button} collapsable={false} testID={testID} accessibilityRole="button"
+    {!hidden && <Pressable ref={button} collapsable={false} testID={testID} accessibilityRole="button"
       hitSlop={item.layout.compact ? { top: 2, bottom: 2 } : undefined}
       accessibilityLabel={label} accessibilityState={item.layout.compact ? undefined : { expanded: !!anchor }}
       onPress={() => { onPress?.(); open(); }} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)}
@@ -104,7 +111,7 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
         (hovered || pressed || anchor) && { backgroundColor: item.theme.colors.surface2 }]}>
       {body}
     </Pressable>}
-    {anchor && <AnchoredSurface anchor={anchor} theme={item.theme} onClose={close} testID={`${testID}-popover`}
+    {!hidden && anchor && <AnchoredSurface anchor={anchor} theme={item.theme} onClose={close} testID={`${testID}-popover`}
       panelWidth={panelWidth} panelTitle={panelTitle}>
       {content({ ...item, close })}
     </AnchoredSurface>}
@@ -129,6 +136,16 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children, panelWidth,
   const [frame, setFrame] = useState<Anchor>();
   const placement = frame && placePillPanel({ ...anchor, x: anchor.x - frame.x, y: anchor.y - frame.y }, frame.width, frame.height, panelWidth);
   useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      onClose();
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, [onClose]);
+  useEffect(() => {
     let mounted = true;
     const fade = Animated.timing(opacity, { toValue: 1, duration: 150, useNativeDriver: true, isInteraction: false });
     void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
@@ -150,8 +167,15 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children, panelWidth,
           borderWidth: 1, borderRadius: 14, shadowColor: "#000", shadowOpacity: .18, shadowRadius: 14,
           shadowOffset: { width: 0, height: 5 }, elevation: 5 }}>
         <View style={{ flexShrink: 1, minHeight: 0, borderRadius: 13, overflow: "hidden" }}>
-          {!!panelTitle && <Text accessibilityRole="header" style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 3,
-            fontSize: theme.fontSize?.base ?? 14, fontWeight: "600", color: theme.colors.foreground }}>{panelTitle}</Text>}
+          {!!panelTitle && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12, paddingRight: 4 }}>
+            <Text accessibilityRole="header" style={{ flex: 1, minWidth: 0,
+              fontSize: theme.fontSize?.base ?? 14, fontWeight: "600", color: theme.colors.foreground }}>{panelTitle}</Text>
+            <Pressable onPress={onClose} testID={`${testID}-close`} accessibilityRole="button" accessibilityLabel="关闭面板"
+              style={({ pressed }) => ({ width: 32, height: 32, alignItems: "center", justifyContent: "center", borderRadius: 6,
+                backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}>
+              <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          </View>}
           {children}
         </View>
       </Animated.View>}
