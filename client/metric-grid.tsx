@@ -4,7 +4,7 @@ import type { PluginHostProps } from "@getpaseo/plugin/client";
 
 type Theme = PluginHostProps["theme"];
 export const metricInset = 8;
-export const metricColumns = 8;
+const metricColumns = 8;
 const metricCenter = 28;
 export const metricRows = 4;
 export const metricSection = 8;
@@ -40,13 +40,13 @@ export function MetricRow({ children, compact = false }: { children: ReactNode; 
   // A two-column span includes one inner gap. Both row shapes share the same center gutter.
   const gap = cells.length === 2 && !compact ? metricCenter : metricColumns;
   return <View style={{ flexDirection: "row", alignItems: "baseline", gap }}>
-    {cells.length === 4 ? [cells[0], cells[1], <View key="center-gutter" style={{ width: metricCenter - 2 * metricColumns }} />, cells[2], cells[3]] : cells}
+    {cells.length === 4 && !compact ? [cells[0], cells[1], <View key="center-gutter" style={{ width: metricCenter - 2 * metricColumns }} />, cells[2], cells[3]] : cells}
   </View>;
 }
 
-export function MetricText({ theme, children, numeric = false, heading = false,
+export function MetricText({ theme, children, numeric = false, align = numeric ? "right" : "left", heading = false,
   single = false, cell = false, ...props }: {
-  theme: Theme; children: ReactNode; numeric?: boolean; heading?: boolean;
+  theme: Theme; children: ReactNode; numeric?: boolean; align?: "left" | "right"; heading?: boolean;
   single?: boolean; cell?: boolean;
 } & Pick<TextProps, "testID" | "accessibilityRole" | "accessibilityLabel" | "accessibilityLiveRegion">) {
   const fontSize = metricFontSize(theme);
@@ -56,7 +56,8 @@ export function MetricText({ theme, children, numeric = false, heading = false,
       color: heading ? metricHeadingColor(theme) : theme.colors.foreground,
       opacity: heading ? 1 : 0.85,
       fontWeight: "400",
-      ...(numeric ? { textAlign: "right", fontVariant: ["tabular-nums"] } : {}),
+      textAlign: align,
+      ...(numeric ? { fontVariant: ["tabular-nums"] } : {}),
       ...(cell ? { flex: 1, minWidth: 0 } : {}),
     }}>{children}</Text>;
 }

@@ -4,7 +4,7 @@ import { AppState, StyleSheet, View } from "react-native";
 import { accountTitle, type AccountSnapshot } from "../shared/account.ts";
 import { formatAccountTime, formatMetric } from "../shared/format.ts";
 import type { AccountView } from "./account-state.ts";
-import { MetricDivider, MetricPair, MetricRow, MetricText, metricColumns, metricRows, metricSection } from "./metric-grid.tsx";
+import { MetricDivider, MetricPair, MetricRow, MetricText, metricRows, metricSection } from "./metric-grid.tsx";
 import { quotaPercent, quotaSegments, quotaTimePercent, quotaTone } from "./quota-display.ts";
 
 export function useAccount(view: AccountView, visible: boolean, enabled = true) {
@@ -135,6 +135,7 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
   const cards = snapshot?.quota.data?.cards;
   const percent = window ? quotaPercent(window.used) : "";
   const periods = ["今日使用", "七日使用", "月度使用"] as const;
+  const usageLabels = ["合计消耗", "请求计数", "缓存命中"] as const;
   const timePair = (label: string, instant?: number | string | null, previous = false) => {
     const value = formatAccountTime(instant);
     return <MetricPair theme={theme} label={label} value={value}
@@ -145,27 +146,24 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
     <MetricRow>{right}</MetricRow>
   </> : <MetricRow>{left}{right}</MetricRow>;
   const usage = [snapshot?.today, snapshot?.week, snapshot?.month];
-  const data = usage.map(slot => slot?.data);
-  const describeUsage = (value: string, index: number) => value ?
-    `${value}${offline || usage[index]?.state === "stale" ? "，上次读数" : ""}` : "暂无数据";
-  const row = (label: string, values: readonly string[], header = false) => {
-    const description = periods.map((period, index) => `${period} ${describeUsage(values[index], index)}`);
+  const usageRow = (label: string, values: readonly string[], index?: number) => {
+    const header = index === undefined;
+    const retained = !header && (offline || usage[index]?.state === "stale");
+    const description = header ? values : usageLabels.map((metric, i) => {
+      const value = values[i];
+      return `${metric} ${value ? `${value}${retained ? "，上次读数" : ""}` : "暂无数据"}`;
+    });
     return (
-      <View key={label} accessible accessibilityLabel={[label, ...(header ? periods : description)].join("，")}>
-        <MetricRow>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ marginRight: -metricColumns }}><MetricText theme={theme}>{label}</MetricText></View>
-          </View>
-          {values.map((value, index) => <MetricText key={periods[index]} theme={theme} numeric cell>{value}</MetricText>)}
+      <View key={label} accessible accessibilityRole={header ? "header" : undefined}
+        testID={`insights-account-usage-${index ?? "header"}`} accessibilityLabel={[label, ...description].join("，")}>
+        <MetricRow compact={narrow}>
+          <MetricText theme={theme} cell>{label}</MetricText>
+          {values.map((value, i) => <MetricText key={usageLabels[i]} theme={theme} numeric={!header}
+            align={i === 1 ? "left" : "right"} cell>{value}</MetricText>)}
         </MetricRow>
       </View>
     );
   };
-  const rows = [
-    ["合计消耗", data.map(v => v ? formatMetric("input", { state: "ready", value: v.tokens }, true) : "")],
-    ["请求计数", data.map(v => v ? v.requests.toLocaleString("en-US") : "")],
-    ["缓存命中", data.map(v => v?.cache == null ? "" : formatMetric("cache", { state: "ready", value: v.cache }))],
-  ] as const;
   const oldQuota = offline || snapshot?.quota.state === "stale";
   return (
     <View testID="insights-account" style={{ gap: metricSection }}>
@@ -195,19 +193,17 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
           </MetricRow>}
         </View>
         <MetricDivider theme={theme} />
-        {narrow ? <>
-          <MetricText theme={theme} accessibilityRole="header">账户指标</MetricText>
-          {rows.map(([label, values]) => <View key={label} style={{ gap: metricRows }}>
-            <MetricText theme={theme} accessibilityRole="header">{label}</MetricText>
-            {periods.map((period, index) => <MetricRow key={period}>
-              <MetricPair theme={theme} label={period} value={values[index]}
-                description={`${period}，${describeUsage(values[index], index)}`} />
-            </MetricRow>)}
-          </View>)}
-        </> : <View style={{ gap: metricRows }}>
-          {row("账户指标", periods, true)}
-          {rows.map(([label, values]) => row(label, values))}
-        </View>}
+        <View style={{ gap: metricRows }}>
+          {usageRow("账户指标", usageLabels)}
+          {periods.map((period, index) => {
+            const data = usage[index]?.data;
+            return usageRow(period, [
+              data ? formatMetric("input", { state: "ready", value: data.tokens }, true) : "",
+              data ? data.requests.toLocaleString("en-US") : "",
+              data?.cache == null ? "" : formatMetric("cache", { state: "ready", value: data.cache }),
+            ], index);
+          })}
+        </View>
       </>}
     </View>
   );

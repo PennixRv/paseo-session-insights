@@ -99,7 +99,8 @@ export default function contribute(client: PluginClientContext) {
         </View>
       </View>;
     }
-    return <View style={{ marginHorizontal: metricInset }}>
+    // Reclaim only the host footer's two-pixel row gap; keep the icon row's own inset.
+    return <View style={{ marginHorizontal: metricInset, marginBottom: compact ? undefined : -2 }}>
       {topDivider}
       <View onLayout={onLayout} style={{ paddingTop: metricSection, gap: metricSection }}>
         {accountPanel}
