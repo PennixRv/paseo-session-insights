@@ -12,6 +12,7 @@ import { SidebarMetrics } from "./client/sidebar.tsx";
 import { sessionInsightsRpc } from "./shared/metrics.ts";
 import { accountRpc } from "./shared/account.ts";
 import { MetricDivider, MetricText, metricInset, metricSection, useMetricGrid } from "./client/metric-grid.tsx";
+import { CopilotMetrics, useCopilot } from "./client/copilot.tsx";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
@@ -42,6 +43,7 @@ export default function contribute(client: PluginClientContext) {
     const toast = useToast();
     const hostStatus = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
     const offline = hostStatus !== undefined && hostStatus !== "online";
+    const copilot = useCopilot(props.host.id, !offline);
     const account = useAccount(accountView, true, !offline && (!compact || showAccount));
     const enabled = account !== undefined && account.state !== "disabled";
     const [focused] = useComposers({ focused: true });
@@ -53,7 +55,7 @@ export default function contribute(client: PluginClientContext) {
       sameTarget(entry, agent.hostId, { agentId: agent.id, workspaceId: agent.workspaceId });
     const compactPair = compact && enabled;
     const accountVisible = compact ? compactPair && showAccount : enabled;
-    if (!hasSession && !enabled && !accountVisible) return null;
+    if (!copilot && !hasSession && !enabled && !accountVisible) return null;
     const topDivider = <MetricDivider theme={props.theme} testID="insights-top-divider" />;
     const sessionVisible = !compact || !accountVisible;
     const switcher = (fromAccount: boolean) => compactPair && <Pressable testID="insights-account-toggle"
@@ -91,7 +93,11 @@ export default function contribute(client: PluginClientContext) {
       );
       return <View style={{ marginHorizontal: metricInset }}>
         {topDivider}
-        <View onLayout={onLayout} style={{ paddingTop: metricSection }}>
+        <View onLayout={onLayout} style={{ paddingTop: metricSection, gap: metricSection }}>
+          {copilot && <>
+            <CopilotMetrics theme={props.theme} reading={copilot} offline={offline} narrow={narrow} />
+            <MetricDivider theme={props.theme} testID="insights-copilot-divider" />
+          </>}
           <View testID="insights-compact-panels" style={{ flexDirection: "row", alignItems: "flex-start" }}>
             {panel(accountVisible, false, accountPanel)}
             {panel(sessionVisible, true, sessionPanel)}
@@ -103,6 +109,9 @@ export default function contribute(client: PluginClientContext) {
     return <View style={{ marginHorizontal: metricInset, marginBottom: compact ? undefined : -2 }}>
       {topDivider}
       <View onLayout={onLayout} style={{ paddingTop: metricSection, gap: metricSection }}>
+        {copilot && <CopilotMetrics theme={props.theme} reading={copilot} offline={offline} narrow={narrow} />}
+        {copilot && (accountVisible || hasSession) &&
+          <MetricDivider theme={props.theme} testID="insights-copilot-divider" />}
         {accountPanel}
         {accountVisible && hasSession && <MetricDivider theme={props.theme} />}
         {sessionPanel}

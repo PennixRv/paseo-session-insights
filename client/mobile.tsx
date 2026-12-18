@@ -11,6 +11,7 @@ import { quotaIcon, quotaPercent, quotaTone } from "./quota-display.ts";
 import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 import { MetricDivider, MetricText, metricInset, metricSection, metricSheetBottom, useMetricGrid } from "./metric-grid.tsx";
+import { CopilotMetrics, useCopilot } from "./copilot.tsx";
 import { pillIconSize } from "./pill-style.tsx";
 import { QuotaMark } from "./quota-mark.tsx";
 import { Capsule } from "./pill.tsx";
@@ -43,25 +44,29 @@ export function installInsightsPill(
     const actionable = useSyncExternalStore(subscribe, () => getActionableEntry(props.agentId));
     const toast = useToast();
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
+    const offline = online !== undefined && online !== "online";
+    const copilot = useCopilot(props.host.id, !offline);
     const account = useAccount(accountView, true, props.refreshAccount === true && !!entry &&
       (online === undefined || online === "online"));
-    if (!entry) return <View style={{ padding: 16 }}>
+    if (!entry && !copilot) return <View style={{ padding: 16 }}>
       <MetricText theme={props.theme}>当前会话指标不可用</MetricText>
     </View>;
     return <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 12 + metricInset, paddingTop: metricSection,
       paddingBottom: metricSheetBottom }}>
       <View onLayout={onLayout} style={{ gap: metricSection }}>
-        {account?.state !== "disabled" && <>
-          <AccountMetrics theme={props.theme} reading={account} narrow={narrow} offline={online !== undefined && online !== "online"} />
+        {copilot && <CopilotMetrics theme={props.theme} reading={copilot} offline={offline} narrow={narrow} />}
+        {copilot && <MetricDivider theme={props.theme} testID="insights-copilot-divider" />}
+        {entry && account?.state !== "disabled" && <>
+          <AccountMetrics theme={props.theme} reading={account} narrow={narrow} offline={offline} />
           <MetricDivider theme={props.theme} />
         </>}
-        <SidebarMetrics {...props} title={name} session={entry.session} narrow={narrow}
+        {entry ? <SidebarMetrics {...props} title={name} session={entry.session} narrow={narrow}
           copySessionId={actionable === entry && entry.runtimeId && (online === undefined || online === "online") ? () => {
             void copyFocusedSessionId(entry, () => getActionableEntry(props.agentId), copyText).then(result => {
               if (result === "copied") toast.show("已复制会话 ID");
               else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");
             });
-          } : undefined} />
+          } : undefined} /> : <MetricText theme={props.theme}>当前会话指标不可用</MetricText>}
       </View>
     </ScrollView>;
   }

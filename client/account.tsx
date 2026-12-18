@@ -192,7 +192,7 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
             {cards.earliest && timePair("最早到期", cards.earliest, oldQuota)}
           </MetricRow>}
         </View>
-        <MetricDivider theme={theme} />
+        <MetricDivider theme={theme} within testID="insights-account-section-divider" />
         <View style={{ gap: metricRows }}>
           {usageRow("账户指标", usageLabels)}
           {periods.map((period, index) => {

@@ -11,6 +11,8 @@ import { delegationRead } from "./shared/delegation.ts";
 import { readDelegation } from "./server/delegation.ts";
 import { collaborationRpc } from "./shared/collaboration.ts";
 import { createCollaborationReader } from "./server/collaboration.ts";
+import { createCopilotReader } from "./server/copilot.ts";
+import { copilotRpc, type CopilotReading } from "./shared/copilot.ts";
 
 export default function contribute(server: PluginServerContext) {
   const fixture = process.env.PASEO_SESSION_INSIGHTS_FIXTURE === "1";
@@ -19,6 +21,12 @@ export default function contribute(server: PluginServerContext) {
   const readLocal = createLifecycleLocalReader();
   const lifetime = new AbortController();
   const readAccount = createAccountReader();
+  const readCopilot = createCopilotReader(lifetime.signal);
+  server.handle(copilotRpc, (): CopilotReading | Promise<CopilotReading> => fixture ? {
+    state: "enabled", quota: { used: 10_542, limit: 40_000, percent: 26.355, unlimited: false,
+      resetAt: Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1) },
+    usage: { input: 18_420_000, output: 640_000, requests: 1284, cache: 92.60 },
+  } : readCopilot());
   const fixtureBinding = "a".repeat(64);
   server.handle(accountRpc, ({ statusOnly }): AccountSnapshot | Promise<AccountSnapshot> => fixture && !statusOnly ? {
     state: "enabled", binding: fixtureBinding, plan: "Pro 100",

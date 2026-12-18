@@ -72,6 +72,10 @@ export function MetricPair({ theme, label, value, description = `${label}，${va
   </View>;
 }
 
-export function MetricDivider({ theme, testID }: { theme: Theme; testID?: string }) {
-  return <View testID={testID} style={{ height: 1, backgroundColor: theme.colors.border }} />;
+export function MetricDivider({ theme, testID, within = false }: { theme: Theme; testID?: string; within?: boolean }) {
+  const ink = theme.colors.foreground;
+  if (!within) return <View testID={testID} style={{ height: 1, backgroundColor: ink, opacity: 0.36 }} />;
+  return <View testID={testID} style={{ height: 1, overflow: "hidden", opacity: 0.25 }}>
+    <View style={{ height: 4, borderWidth: 1, borderStyle: "dashed", borderColor: ink }} />
+  </View>;
 }

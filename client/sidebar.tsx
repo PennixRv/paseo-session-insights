@@ -77,22 +77,22 @@ export function SidebarMetrics({
           : sessionRows.filter((_, i) => i % 2 === 0).map((id, i) =>
             <MetricRow key={id}>{renderMetric(id)}{renderMetric(sessionRows[i * 2 + 1])}</MetricRow>)}
       </View>
-      <MetricDivider theme={theme} />
+      <MetricDivider theme={theme} testID="insights-workflow-divider" />
       <View testID="insights-workflow-section" style={{ gap: metricRows }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 }}>
-          <MetricText theme={theme} heading accessibilityRole="header"
-            accessibilityLabel={countText ? undefined : ["Trellis Task Status",
-              ...taskCounts.map(({ label, state }) => `${label} ${state}`)].join("，")}>Trellis Task Status</MetricText>
-          {!!countText && <View style={{ marginLeft: "auto", maxWidth: "100%" }}>
-            <MetricText theme={theme} numeric testID="insights-task-counts"
-              accessibilityLabel={taskCounts.map(({ label, value, state }) => [label, value, state].filter(Boolean).join(" ")).join("，")}>
-              {countText}
-            </MetricText>
-          </View>}
-        </View>
-        {snapshot.activeTaskDirectory && <MetricText theme={theme} single testID="insights-current-task">
-          {snapshot.activeTaskDirectory}
-        </MetricText>}
+        {[
+          { label: "当前任务", value: snapshot.activeTaskDirectory, id: "insights-current-task",
+            description: snapshot.activeTaskDirectory ?? "暂无当前任务", numeric: false },
+          { label: "任务进度", value: countText, id: "insights-task-counts", numeric: true,
+            description: taskCounts.map(({ label, value, state }) => [label, value, state].filter(Boolean).join(" ")).join("，") },
+        ].map(({ label, value, id, description, numeric }) => (
+          <View key={id} style={{ flexDirection: "row", alignItems: "baseline" }}>
+            <View style={{ flexBasis: "25%", minWidth: 0 }}><MetricText theme={theme}>{label}</MetricText></View>
+            <View style={{ flexBasis: "75%", minWidth: 0, paddingLeft: metricRows }}>
+              <MetricText theme={theme} align="right" numeric={numeric} single testID={id}
+                accessibilityLabel={description}>{value ?? ""}</MetricText>
+            </View>
+          </View>
+        ))}
       </View>
     </View>
   );

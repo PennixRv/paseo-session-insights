@@ -1,7 +1,7 @@
 {
   "id": "paseo-session-insights",
   "name": "会话指标",
-  "description": "在 Paseo 中显示当前 Codex 会话指标及 CPA 的 ChatGPT 账号总览。",
+  "description": "在 Paseo 中显示 GitHub Copilot、ChatGPT、当前 Codex 会话和 Trellis 任务指标。",
   "requirements": {
     "paseo": ">=0.21.3"
   }

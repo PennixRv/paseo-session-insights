@@ -39,6 +39,10 @@ CCHP 读取需要包含本插件接入的 Pennix Lifecycle 版本。使用 `penn
 
 CPA 账号区通过支持 `--source cpa` 的 Pennix Lifecycle，读取 NAS 限定为单一 OAuth 账号的只读投影。远端 CPAMP 管理凭据不分发到 Paseo。账号用量按 `Asia/Shanghai` 自然日统计，只覆盖 CPA 已收集的数据，不合并其他网关的历史。
 
+启用 Copilot 后，GitHub Copilot 区块显示在 ChatGPT 上方。标题右侧是已用／总额度，单条进度显示月度使用率，下面显示额度重置日和本周期的输入消耗、输出消耗、请求计数、缓存命中。额度来自 GitHub Copilot 本身，四项用量只覆盖 NAS 网关已记录的 Copilot 请求，不包含绕过网关的使用。
+
+先确认网关完整保留当前周期的记录，且 Viewer Key 未启用按密钥隔离。然后在支持 `--source copilot` 的 Pennix Lifecycle 中启用 Copilot 取数，填写 Viewer HTTPS 源地址，并通过 `pennix secrets edit` 将现有 Viewer Key 填入 `[copilot]` 的 `viewer_key`。不要填 GitHub 上游 Token 或管理员密钥。若周期无法对齐或历史未能完整读取，四项用量不会显示为零。未配置 Copilot 时不显示该区块。
+
 Codex 本地适配以 `threads` 索引和活动 JSONL 会话为基线。压缩历史分批读取，读取进度保存在 daemon 内存中。长日志在首次打开或 daemon 重启后可能需要多次刷新才能核对完整。Teamwork 按当前 Codex 会话的精确 owner 查询各项目及全局频道，Trellis 任务计数仍以当前工作区为准。
 
 「Paseo 协作」和「Trellis 小队」各有一个活动胶囊。断线或覆盖不完整时，胶囊不显示旧计数、不播放活动动画；打开面板可查看同一绑定最近核对的时间和读数。确认没有未结事项后，胶囊收起；两类记录仍可从当前会话的命令中心打开。点击绑定已核实的 Paseo 协作者可打开原生会话，不会停止或归档 Agent；Trellis 队员条目只提供已核实的 Codex 会话 ID。Trellis 小队的完整活动与历史覆盖需要 Trellis `0.7.2-beta.61` 或兼容更新版及同版本 Paseo adapter，旧版只提供未完整核对的状态。
