@@ -13,6 +13,8 @@ import { sessionInsightsRpc } from "./shared/metrics.ts";
 import { accountRpc } from "./shared/account.ts";
 import { MetricDivider, MetricText, metricInset, metricSection, useMetricGrid } from "./client/metric-grid.tsx";
 import { CopilotMetrics, useCopilot } from "./client/copilot.tsx";
+import { createCopilotView } from "./client/copilot-state.ts";
+import { copilotRpc } from "./shared/copilot.ts";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
@@ -26,6 +28,7 @@ export default function contribute(client: PluginClientContext) {
     return entry?.serverId === serverId ? entry : undefined;
   }
   const accountView = accountCache.attach(statusOnly => client.rpc(accountRpc, statusOnly ? { statusOnly: true } : {}));
+  const copilotView = createCopilotView(() => client.rpc(copilotRpc, {}));
   void accountView.probe();
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
@@ -33,7 +36,7 @@ export default function contribute(client: PluginClientContext) {
     return () => { listeners.delete(listener); };
   };
   const notify = () => { for (const listener of listeners) listener(); };
-  const pill = installInsightsPill(client, accountView, getEntry, subscribe, getActionableEntry);
+  const pill = installInsightsPill(client, accountView, copilotView, getEntry, subscribe, getActionableEntry);
   const collaboration = installCollaboration(client, getEntry, subscribe);
 
   function Footer(props: PluginSidebarItemProps) {
@@ -43,7 +46,7 @@ export default function contribute(client: PluginClientContext) {
     const toast = useToast();
     const hostStatus = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
     const offline = hostStatus !== undefined && hostStatus !== "online";
-    const copilot = useCopilot(props.host.id, !offline);
+    const copilot = useCopilot(copilotView, !offline);
     const account = useAccount(accountView, true, !offline && (!compact || showAccount));
     const enabled = account !== undefined && account.state !== "disabled";
     const [focused] = useComposers({ focused: true });
@@ -228,6 +231,7 @@ export default function contribute(client: PluginClientContext) {
     clearTimeout(retry);
     stopDirectory?.();
     accountView.dispose();
+    copilotView.dispose();
     unregisterFooter?.();
     for (const id of entries.keys()) remove(id, false);
     collaboration.dispose();

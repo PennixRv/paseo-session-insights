@@ -188,6 +188,7 @@ export function createCopilotReader(signal: AbortSignal, config = readSource, fe
       quotaRead = refresh().finally(() => { quotaRead = undefined; });
     }
     await quotaRead;
+    await usageRead;
     return currentCopilotReading(reading, clock());
   };
 }

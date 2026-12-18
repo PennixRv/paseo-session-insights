@@ -1,71 +1,15 @@
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AppState, StyleSheet, View } from "react-native";
 import { accountTitle, type AccountSnapshot } from "../shared/account.ts";
 import { formatAccountTime, formatMetric } from "../shared/format.ts";
 import type { AccountView } from "./account-state.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricRows, metricSection } from "./metric-grid.tsx";
+import { useMetricReading } from "./metric-reading.ts";
 import { quotaPercent, quotaSegments, quotaTimePercent, quotaTone } from "./quota-display.ts";
 
 export function useAccount(view: AccountView, visible: boolean, enabled = true) {
-  const reading = useSyncExternalStore(view.subscribe, view.snapshot);
-  useEffect(() => observeAccount(view, enabled, visible), [view, visible, enabled]);
-  return reading;
-}
-
-const schedulers = new WeakMap<AccountView, (enabled: boolean, visible: boolean) => () => void>();
-
-function observeAccount(view: AccountView, enabled: boolean, visible: boolean) {
-  let attach = schedulers.get(view);
-  if (!attach) {
-    const surfaces = new Map<object, "full" | "probe" | "retained">();
-    let foreground = AppState.currentState !== "background" && AppState.currentState !== "inactive";
-    let nextRead = 0;
-    let pending = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      clearTimeout(timer);
-      if (!foreground || !surfaces.size) return;
-      const refresh = !pending && [...surfaces.values()].some(mode => mode !== "retained");
-      const delay = Math.min(view.expiryDelay(), refresh ? Math.max(0, nextRead - Date.now()) : Infinity);
-      if (Number.isFinite(delay)) timer = setTimeout(tick, Math.min(delay, 2_147_483_647));
-    };
-    const tick = () => {
-      const reads = [...surfaces.values()];
-      if (!foreground || !reads.length) return;
-      view.notify();
-      if (pending || Date.now() < nextRead || reads.every(mode => mode === "retained")) return;
-      pending = true;
-      void view.refresh(!reads.includes("full")).finally(() => {
-        pending = false;
-        nextRead = Date.now() + view.refreshDelay();
-        schedule();
-      });
-    };
-    const detach = view.subscribe(schedule);
-    const app = AppState.addEventListener("change", state => {
-      foreground = state === "active";
-      nextRead = 0;
-      schedule();
-    });
-    attach = (enabled, visible) => {
-      const key = {};
-      surfaces.set(key, enabled ? visible ? "full" : "probe" : "retained");
-      if (enabled) nextRead = 0;
-      schedule();
-      return () => {
-        surfaces.delete(key);
-        schedule();
-        if (!surfaces.size) {
-          detach();
-          app.remove();
-          schedulers.delete(view);
-        }
-      };
-    };
-    schedulers.set(view, attach);
-  }
-  return attach(enabled, visible);
+  return useMetricReading(view, visible, enabled);
 }
 
 function QuotaBars({ used, resetAt, theme, oldQuota, visible }: Pick<PluginSidebarItemProps, "theme"> & {

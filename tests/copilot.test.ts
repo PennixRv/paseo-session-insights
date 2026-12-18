@@ -27,9 +27,11 @@ const events = (items: unknown[], extra: object = {}) => ({
 const response = (value: unknown, isolation = "false", status = 200) =>
   Response.json(value, { headers: { "X-API-Key-Usage-Isolated": isolation }, status });
 
-test("quota is immediate; verified Copilot-only aggregates never expose raw events or credentials", async () => {
+test("a single shared refresh returns quota and verified Copilot-only aggregates", async () => {
   const calls: string[] = [];
   let time = now;
+  let releaseScan!: () => void;
+  const scan = new Promise<void>(resolve => { releaseScan = resolve; });
   const read = createCopilotReader(new AbortController().signal, async () => config, async (url, options) => {
     const path = new URL(String(url));
     calls.push(path.pathname);
@@ -38,14 +40,20 @@ test("quota is immediate; verified Copilot-only aggregates never expose raw even
     assert.equal(new Headers(options?.headers).get("authorization"), `Bearer ${config.token}`);
     if (path.pathname === "/usage/github-copilot") return response(subscription());
     assert.equal(path.search, "?period=this_month&page=1&page_size=100");
+    await scan;
     return response(events([row(3), row(2, "provider", 900), row(1, "copilot", 5)]));
   }, () => time);
-  const [left, right] = await Promise.all([read(), read()]);
+  let settled = false;
+  const first = read().then(result => { settled = true; return result; });
+  const second = read();
+  await setImmediate();
+  assert.equal(settled, false, "the first response must wait for its own due scan");
+  releaseScan();
+  const [left, right] = await Promise.all([first, second]);
   assert.deepEqual(left, right);
   assert.deepEqual(left.state === "enabled" && left.quota, { used: 10_542, limit: 40_000,
     percent: 26.355, unlimited: false, resetAt: reset });
-  await setImmediate();
-  const result = copilotRpc.output.parse(await read());
+  const result = copilotRpc.output.parse(left);
   assert.deepEqual(result.state === "enabled" && result.usage, { input: 18, output: 12, requests: 2, cache: 8 / 18 * 100 });
   assert.ok(!JSON.stringify(result).includes("never exposed"));
   assert.deepEqual(calls, ["/usage/github-copilot", "/token-usage/events", "/token-usage/events"]);
@@ -59,8 +67,6 @@ test("usage preserves real zeros, treats a zero cache denominator as unavailable
   const read = createCopilotReader(new AbortController().signal, async () => config, async url =>
     new URL(String(url)).pathname === "/usage/github-copilot"
       ? response(subscription({ used: undefined, unlimited: true })) : response(events([])), () => now);
-  await read();
-  await setImmediate();
   const result = await read();
   assert.equal(result.state, "enabled");
   if (result.state !== "enabled") return;
@@ -85,18 +91,13 @@ test("walks the full page sequence, verifies the first page and does not carry t
     const items = page === 1 ? Array.from({ length: 100 }, (_, index) => row(103 - index)) : [row(3, "other"), row(2), row(1)];
     return response(events(items, { page, total: 103, total_pages: 2 }));
   }, () => time);
-  await read();
-  await setImmediate();
   const december = await read();
   assert.equal(december.state === "enabled" && december.usage?.requests, 102);
   assert.deepEqual(pages, [1, 2, 1]);
   time = reset;
   const january = await read();
   assert.equal(january.state === "enabled" && january.quota?.used, 1);
-  assert.equal(january.state === "enabled" && january.usage, undefined);
-  await setImmediate();
-  const verified = await read();
-  assert.deepEqual(verified.state === "enabled" && verified.usage, { input: 0, output: 0, requests: 0, cache: null });
+  assert.deepEqual(january.state === "enabled" && january.usage, { input: 0, output: 0, requests: 0, cache: null });
   assert.deepEqual(pages, [1, 2, 1, 1, 1]);
 });
 
@@ -117,8 +118,6 @@ test("unconfigured, isolated, non-monthly, shifted, drifting and oversized histo
       if (mode === "drift") return response(events([row(eventReads)]));
       return response(events(Array.from({ length: 100 }, (_, index) => row(100 - index)), { total: 2501, total_pages: 26 }));
     }, () => now);
-    await reader();
-    await setImmediate();
     const result = await reader();
     assert.equal(result.state, "enabled");
     assert.equal(result.state === "enabled" && result.usage, undefined, mode);
@@ -134,7 +133,6 @@ test("network loss marks same-cycle readings stale; explicit authorization loss 
     new URL(String(url)).pathname === "/usage/github-copilot"
       ? response(subscription(), "false", code) : response(events([row(1)])), () => time);
   await read();
-  await setImmediate();
   code = 503;
   time += 60_000;
   const stale = await read();

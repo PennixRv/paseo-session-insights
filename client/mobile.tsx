@@ -12,6 +12,7 @@ import type { InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 import { MetricDivider, MetricText, metricInset, metricSection, metricSheetBottom, useMetricGrid } from "./metric-grid.tsx";
 import { CopilotMetrics, useCopilot } from "./copilot.tsx";
+import type { CopilotView } from "./copilot-state.ts";
 import { pillIconSize } from "./pill-style.tsx";
 import { QuotaMark } from "./quota-mark.tsx";
 import { Capsule } from "./pill.tsx";
@@ -21,6 +22,7 @@ type Entry = SessionBinding & { session: InsightSession };
 export function installInsightsPill(
   client: PluginClientContext,
   accountView: AccountView,
+  copilotView: CopilotView,
   getEntry: (agentId: string) => Entry | undefined,
   subscribe: (listener: () => void) => () => void,
   getActionableEntry: (agentId: string) => Entry | undefined,
@@ -45,7 +47,7 @@ export function installInsightsPill(
     const toast = useToast();
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
     const offline = online !== undefined && online !== "online";
-    const copilot = useCopilot(props.host.id, !offline);
+    const copilot = useCopilot(copilotView, !offline);
     const account = useAccount(accountView, true, props.refreshAccount === true && !!entry &&
       (online === undefined || online === "online"));
     if (!entry && !copilot) return <View style={{ padding: 16 }}>
