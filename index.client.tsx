@@ -46,9 +46,9 @@ export default function contribute(client: PluginClientContext) {
     const toast = useToast();
     const hostStatus = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
     const offline = hostStatus !== undefined && hostStatus !== "online";
-    const copilot = useCopilot(copilotView, !offline);
+    const copilotReading = useCopilot(copilotView, !offline);
+    const copilot = copilotReading?.state === "enabled" ? copilotReading : undefined;
     const account = useAccount(accountView, true, !offline && (!compact || showAccount));
-    const enabled = account !== undefined && account.state !== "disabled";
     const [focused] = useComposers({ focused: true });
     const entry = useSyncExternalStore(subscribe, () => focused ? focusedEntry(props.host.id) : undefined);
     const eligible = useSyncExternalStore(subscribe, () => directoryReady);
@@ -56,9 +56,12 @@ export default function contribute(client: PluginClientContext) {
     const workspaceName = useWorkspace(agent?.workspace ?? "", workspace => workspace.title?.trim() || workspace.name);
     const hasSession = !!entry && !!agent && agent.provider === "codex" &&
       sameTarget(entry, agent.hostId, { agentId: agent.id, workspaceId: agent.workspaceId });
+    const showSession = hasSession || (!eligible && focused?.context === "agent" && focused.agent.provider === "codex");
+    const enabled = account?.state !== "disabled";
+    const showCopilot = copilotReading?.state !== "disabled";
     const compactPair = compact && enabled;
     const accountVisible = compact ? compactPair && showAccount : enabled;
-    if (!copilot && !hasSession && !enabled && !accountVisible) return null;
+    if (!showCopilot && !showSession && !enabled) return null;
     const topDivider = <MetricDivider theme={props.theme} testID="insights-top-divider" />;
     const sessionVisible = !compact || !accountVisible;
     const switcher = (fromAccount: boolean) => compactPair && <Pressable testID="insights-account-toggle"
@@ -69,10 +72,10 @@ export default function contribute(client: PluginClientContext) {
     </Pressable>;
     const accountPanel = (accountVisible || compactPair) &&
       <AccountMetrics {...props} reading={account} narrow={narrow} offline={offline} visible={accountVisible}
-        reserveLayout={compactPair} headerAccessory={switcher(true)} />;
-    const sessionPanel = hasSession ? <SidebarMetrics key={agent.ref.key} {...props} title={workspaceName}
-      session={entry.session} narrow={narrow} visible={sessionVisible}
-      copySessionId={props.layout.platform === "web" && entry.runtimeId && eligible && !offline ? () => {
+        headerAccessory={switcher(true)} />;
+    const sessionPanel = showSession ? <SidebarMetrics {...props} title={hasSession ? workspaceName : null}
+      session={hasSession ? entry.session : undefined} narrow={narrow} visible={sessionVisible}
+      copySessionId={hasSession && props.layout.platform === "web" && entry.runtimeId && eligible && !offline ? () => {
         void copyFocusedSessionId(entry, () => directoryReady ? focusedEntry(props.host.id) : undefined, copyText).then(result => {
           if (result === "copied") toast.show("已复制会话 ID");
           else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");
@@ -97,7 +100,7 @@ export default function contribute(client: PluginClientContext) {
       return <View style={{ marginHorizontal: metricInset }}>
         {topDivider}
         <View onLayout={onLayout} style={{ paddingTop: metricSection, gap: metricSection }}>
-          {copilot && <>
+          {showCopilot && <>
             <CopilotMetrics theme={props.theme} reading={copilot} offline={offline} narrow={narrow} />
             <MetricDivider theme={props.theme} testID="insights-copilot-divider" />
           </>}
@@ -112,11 +115,11 @@ export default function contribute(client: PluginClientContext) {
     return <View style={{ marginHorizontal: metricInset, marginBottom: compact ? undefined : -2 }}>
       {topDivider}
       <View onLayout={onLayout} style={{ paddingTop: metricSection, gap: metricSection }}>
-        {copilot && <CopilotMetrics theme={props.theme} reading={copilot} offline={offline} narrow={narrow} />}
-        {copilot && (accountVisible || hasSession) &&
+        {showCopilot && <CopilotMetrics theme={props.theme} reading={copilot} offline={offline} narrow={narrow} />}
+        {showCopilot && (accountVisible || showSession) &&
           <MetricDivider theme={props.theme} testID="insights-copilot-divider" />}
         {accountPanel}
-        {accountVisible && hasSession && <MetricDivider theme={props.theme} />}
+        {accountVisible && showSession && <MetricDivider theme={props.theme} />}
         {sessionPanel}
       </View>
       {!compact && <View pointerEvents="none" style={{ position: "absolute", bottom: -3, left: 0, right: 0 }}>

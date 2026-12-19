@@ -5,21 +5,20 @@ import { formatAccountTime, formatMetric } from "../shared/format.ts";
 import type { CopilotView } from "./copilot-state.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricRows, metricSection } from "./metric-grid.tsx";
 import { useMetricReading } from "./metric-reading.ts";
-import { quotaPercent, quotaTone } from "./quota-display.ts";
+import { quotaStatus, quotaStatusLabel, quotaTone } from "./quota-display.ts";
 
 export function useCopilot(view: CopilotView, online: boolean) {
-  const reading = useMetricReading(view, true, online);
-  return reading?.state === "enabled" ? reading : undefined;
+  return useMetricReading(view, true, online);
 }
 
 const formatQuota = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 21 });
 
 export function CopilotMetrics({ theme, reading, offline, narrow }: Pick<PluginHostProps, "theme"> & {
-  reading: Extract<CopilotReading, { state: "enabled" }>; offline: boolean; narrow: boolean;
+  reading: Extract<CopilotReading, { state: "enabled" }> | undefined; offline: boolean; narrow: boolean;
 }) {
-  const { quota, usage } = reading;
-  const quotaStale = Boolean(quota && (offline || reading.quotaStale));
-  const usageStale = Boolean(usage && (offline || reading.usageStale));
+  const quota = reading?.quota, usage = reading?.usage;
+  const quotaStale = Boolean(quota && (offline || reading?.quotaStale));
+  const usageStale = Boolean(usage && (offline || reading?.usageStale));
   const percent = quota?.percent;
   const ratio = quota?.used !== undefined && quota.limit !== undefined
     ? `${formatQuota.format(quota.used)} / ${formatQuota.format(quota.limit)}` : quota?.unlimited ? "不限量" : "";
@@ -29,16 +28,16 @@ export function CopilotMetrics({ theme, reading, offline, narrow }: Pick<PluginH
     `${label}，${value || "暂无数据"}${stale && value ? "，上次读数" : ""}`;
   const pair = (label: string, value: string, stale: boolean) =>
     <MetricPair theme={theme} label={label} value={value} description={describe(label, value, stale)} />;
-  const usedPercent = percent === undefined ? "" : quotaPercent(percent);
+  const status = quotaStatus(percent);
   return <View testID="insights-copilot" style={{ gap: metricSection }}>
-    <View style={{ gap: metricRows, opacity: quotaStale ? 0.65 : 1 }}>
+    <View style={{ gap: metricRows }}>
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: metricRows }}>
         <MetricText theme={theme} heading cell accessibilityRole="header">GitHub Copilot</MetricText>
-        <MetricText theme={theme} numeric testID="insights-copilot-ratio"
+        <MetricText theme={theme} numeric fit testID="insights-copilot-ratio"
           accessibilityLabel={ratio ? describe("已用额度与总额度", ratio, quotaStale) : undefined}>{ratio}</MetricText>
       </View>
       <View testID="insights-copilot-quota-bar" accessible accessibilityRole="progressbar"
-        accessibilityLabel={describe("额度使用", usedPercent, quotaStale)}
+        accessibilityLabel={describe(quotaStatusLabel, status, quotaStale)}
         accessibilityValue={percent === undefined ? undefined : { min: 0, max: 100, now: Math.min(100, percent) }}
         style={{ height: 4, borderRadius: 2, overflow: "hidden" }}>
         <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.foregroundMuted, opacity: 0.2 }]} />
@@ -46,14 +45,12 @@ export function CopilotMetrics({ theme, reading, offline, narrow }: Pick<PluginH
           backgroundColor: theme.colors[quotaTone(percent, !quotaStale)] }} />}
       </View>
     </View>
-    <View style={{ opacity: quotaStale ? 0.65 : 1 }}>
-      <MetricRow compact={narrow}>
-        {pair("额度重置", quota?.resetAt === undefined ? "" : formatAccountTime(quota.resetAt / 1000), quotaStale)}
-        {pair("额度使用", usedPercent, quotaStale)}
-      </MetricRow>
-    </View>
+    <MetricRow compact={narrow}>
+      {pair("额度重置", quota?.resetAt === undefined ? "" : formatAccountTime(quota.resetAt / 1000), quotaStale)}
+      {pair(quotaStatusLabel, status, quotaStale)}
+    </MetricRow>
     <MetricDivider theme={theme} within testID="insights-copilot-section-divider" />
-    <View testID="insights-copilot-cycle" style={{ gap: metricRows, opacity: usageStale ? 0.65 : 1 }}>
+    <View testID="insights-copilot-cycle" style={{ gap: metricRows }}>
       <MetricRow compact={narrow}>
         {pair("输入消耗", numeric("input", usage?.input), usageStale)}
         {pair("输出消耗", numeric("output", usage?.output), usageStale)}

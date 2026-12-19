@@ -14,11 +14,14 @@ const recentSessions = app[sessionKey] ??= new Map();
 const transient = (state: Metric["state"]) =>
   state === "loading" || state === "waiting" || state === "error" || state === "rate-limited";
 
-function withPrevious(snapshot: SessionSnapshot, previous: Retained): SessionSnapshot {
+const keepPrevious = (state: Metric["state"], sameSession: boolean) =>
+  transient(state) || (sameSession && state === "no-records");
+
+function withPrevious(snapshot: SessionSnapshot, previous: Retained, sameSession = false): SessionSnapshot {
   const metrics = { ...snapshot.metrics };
   for (const id of sessionMetricIds) {
     const prior = previous.metrics[id];
-    if (transient(metrics[id].state) && prior)
+    if (keepPrevious(metrics[id].state, sameSession) && prior)
       metrics[id] = { ...prior, state: "stale" };
   }
   return { ...snapshot, metrics,
@@ -64,15 +67,16 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   }
 
   function publish(snapshot: SessionSnapshot) {
+    const sameSession = Boolean(trusted.fixture) === snapshot.fixture;
     for (const id of sessionMetricIds) {
       const reading = snapshot.metrics[id];
       if ("value" in reading) trusted.metrics[id] = reading;
-      else if (!transient(reading.state)) delete trusted.metrics[id];
+      else if (!keepPrevious(reading.state, sameSession)) delete trusted.metrics[id];
     }
     if (snapshot.activeTaskDirectory !== undefined) trusted.task = snapshot.activeTaskDirectory;
     if (snapshot.fixture || Object.values(snapshot.metrics).some(reading => "value" in reading)) trusted.fixture = snapshot.fixture;
     if (!Object.keys(trusted.metrics).length && trusted.task === undefined) delete trusted.fixture;
-    current = withPrevious(snapshot, trusted);
+    current = withPrevious(snapshot, trusted, sameSession);
     if (binding !== undefined) {
       recentSessions.delete(binding);
       if (Object.keys(trusted.metrics).length || trusted.task !== undefined)

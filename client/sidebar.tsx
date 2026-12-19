@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Pressable, View, useWindowDimensions } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
-import { detailGroups, labels, type SessionMetricId } from "../shared/metrics.ts";
+import { detailGroups, emptySnapshot, labels, sessionSnapshot, type SessionMetricId } from "../shared/metrics.ts";
 import type { InsightSession } from "./session.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricFontSize, metricRows, metricSection } from "./metric-grid.tsx";
 
@@ -12,14 +12,18 @@ const shortLabels = {
   ttft: "首字耗时", tps: "输出速率", planning: "计划", inProgress: "进行", completed: "完成", cancelled: "取消",
 } satisfies Record<SessionMetricId, string>;
 
-export function useSessionMetrics(session: InsightSession, hostId: string, visible = true) {
-  const snapshot = useSyncExternalStore(session.subscribe, session.current);
+const initialSnapshot = sessionSnapshot(emptySnapshot("loading"));
+const getInitialSnapshot = () => initialSnapshot;
+const subscribeToInitial = () => () => {};
+
+export function useSessionMetrics(session: InsightSession | undefined, hostId: string, visible = true) {
+  const snapshot = useSyncExternalStore(session?.subscribe ?? subscribeToInitial, session?.current ?? getInitialSnapshot);
   const connection = useHosts().find(({ serverId }) => serverId === hostId)?.status;
   useEffect(() => {
-    session.setConnected(connection === undefined || connection === "online");
+    session?.setConnected(connection === undefined || connection === "online");
   }, [session, connection]);
   useEffect(() => {
-    if (!visible) return;
+    if (!session || !visible) return;
     session.setForeground(AppState.currentState === "active" || AppState.currentState === null);
     const detach = session.attach();
     const subscription = AppState.addEventListener("change", state => session.setForeground(state === "active"));
@@ -34,7 +38,7 @@ export function useSessionMetrics(session: InsightSession, hostId: string, visib
 export function SidebarMetrics({
   theme, layout, host, session, title, narrow, copySessionId, headerAccessory, visible = true,
 }: Pick<PluginSidebarItemProps, "theme" | "layout" | "host"> & {
-  session: InsightSession; title: string | null; copySessionId?: () => void; headerAccessory?: ReactNode;
+  session?: InsightSession; title: string | null; copySessionId?: () => void; headerAccessory?: ReactNode;
   narrow: boolean; visible?: boolean;
 }) {
   const snapshot = useSessionMetrics(session, host.id, visible);
@@ -58,8 +62,9 @@ export function SidebarMetrics({
 
   return (
     <View testID="insights-sidebar" style={{ gap: metricSection }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: metricRows, paddingRight: canCopy ? 44 : undefined }}>
-        <MetricText theme={theme} cell single heading testID="insights-sidebar-title" accessibilityRole="header"
+      <View style={{ flexDirection: "row", alignItems: "center", gap: metricRows,
+        paddingRight: layout.platform === "web" || layout.compact ? 44 : undefined }}>
+        <MetricText theme={theme} cell heading testID="insights-sidebar-title" accessibilityRole="header"
           accessibilityLabel={snapshot.fixture ? [title, "演示数据"].filter(Boolean).join("，") : undefined}>{title}</MetricText>
         {headerAccessory}
         {canCopy && <Pressable testID="insights-copy-session-id" accessibilityRole="button"
@@ -87,8 +92,8 @@ export function SidebarMetrics({
         ].map(({ label, value, id, description, numeric }) => (
           <View key={id} style={{ flexDirection: "row", alignItems: "baseline" }}>
             <View style={{ flexBasis: "25%", minWidth: 0 }}><MetricText theme={theme}>{label}</MetricText></View>
-            <View style={{ flexBasis: "75%", minWidth: 0, paddingLeft: metricRows }}>
-              <MetricText theme={theme} align="right" numeric={numeric} single testID={id}
+            <View style={{ flexBasis: "75%", minWidth: 0, paddingLeft: metricRows, alignItems: "flex-end" }}>
+              <MetricText theme={theme} align="left" numeric={numeric} testID={id}
                 accessibilityLabel={description}>{value ?? ""}</MetricText>
             </View>
           </View>

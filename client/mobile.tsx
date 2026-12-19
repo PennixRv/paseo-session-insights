@@ -42,28 +42,30 @@ export function installInsightsPill(
 
   function Summary(props: PluginHostProps & Target & { refreshAccount?: boolean }) {
     const { narrow, onLayout } = useMetricGrid(props.theme);
-    const { entry, name } = useEntry(props);
+    const { entry, codex, name } = useEntry(props);
     const actionable = useSyncExternalStore(subscribe, () => getActionableEntry(props.agentId));
     const toast = useToast();
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
     const offline = online !== undefined && online !== "online";
     const copilot = useCopilot(copilotView, !offline);
+    const showCopilot = copilot?.state !== "disabled";
     const account = useAccount(accountView, true, props.refreshAccount === true && !!entry &&
       (online === undefined || online === "online"));
-    if (!entry && !copilot) return <View style={{ padding: 16 }}>
+    if (!codex && !showCopilot) return <View style={{ padding: 16 }}>
       <MetricText theme={props.theme}>当前会话指标不可用</MetricText>
     </View>;
     return <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 12 + metricInset, paddingTop: metricSection,
       paddingBottom: metricSheetBottom }}>
       <View onLayout={onLayout} style={{ gap: metricSection }}>
-        {copilot && <CopilotMetrics theme={props.theme} reading={copilot} offline={offline} narrow={narrow} />}
-        {copilot && <MetricDivider theme={props.theme} testID="insights-copilot-divider" />}
-        {entry && account?.state !== "disabled" && <>
+        {showCopilot && <CopilotMetrics theme={props.theme}
+          reading={copilot?.state === "enabled" ? copilot : undefined} offline={offline} narrow={narrow} />}
+        {showCopilot && <MetricDivider theme={props.theme} testID="insights-copilot-divider" />}
+        {codex && account?.state !== "disabled" && <>
           <AccountMetrics theme={props.theme} reading={account} narrow={narrow} offline={offline} />
           <MetricDivider theme={props.theme} />
         </>}
-        {entry ? <SidebarMetrics {...props} title={name} session={entry.session} narrow={narrow}
-          copySessionId={actionable === entry && entry.runtimeId && (online === undefined || online === "online") ? () => {
+        {codex ? <SidebarMetrics {...props} title={name || null} session={entry?.session} narrow={narrow}
+          copySessionId={entry && actionable === entry && entry.runtimeId && (online === undefined || online === "online") ? () => {
             void copyFocusedSessionId(entry, () => getActionableEntry(props.agentId), copyText).then(result => {
               if (result === "copied") toast.show("已复制会话 ID");
               else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");

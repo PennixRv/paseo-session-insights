@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AccessibilityInfo, Animated, findNodeHandle, Modal, Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
 import { pillBody, pillIconSlot, pillLabelStyle } from "./pill-style.tsx";
 import { placePillPanel } from "./pill-placement.ts";
+import { ClippedText } from "./metric-grid.tsx";
 
 type Props = PluginComposerPillItemProps;
 type Anchor = { x: number; y: number; width: number; height: number };
@@ -96,7 +97,7 @@ export function Capsule({ item, label, testID, parts, content, restore, onPress,
       {icon && <View style={{ width: pillIconSlot, height: pillIconSlot, alignItems: "center", justifyContent: "center" }}>
         {icon}
       </View>}
-      {!!text && <Text numberOfLines={1} style={[textStyle, color ? { color } : undefined]}>{text}</Text>}
+      {!!text && <ClippedText style={[textStyle, color ? { color } : undefined]}>{text}</ClippedText>}
     </View>)}
   </View>;
   const chrome = pillBody(item.theme);
@@ -168,8 +169,8 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children, panelWidth,
           shadowOffset: { width: 0, height: 5 }, elevation: 5 }}>
         <View style={{ flexShrink: 1, minHeight: 0, borderRadius: 13, overflow: "hidden" }}>
           {!!panelTitle && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12, paddingRight: 4 }}>
-            <Text accessibilityRole="header" style={{ flex: 1, minWidth: 0,
-              fontSize: theme.fontSize?.base ?? 14, fontWeight: "600", color: theme.colors.foreground }}>{panelTitle}</Text>
+            <ClippedText accessibilityRole="header" style={{ flex: 1, minWidth: 0,
+              fontSize: theme.fontSize?.base ?? 14, fontWeight: "600", color: theme.colors.foreground }}>{panelTitle}</ClippedText>
             <Pressable onPress={onClose} testID={`${testID}-close`} accessibilityRole="button" accessibilityLabel="关闭面板"
               style={({ pressed }) => ({ width: 32, height: 32, alignItems: "center", justifyContent: "center", borderRadius: 6,
                 backgroundColor: pressed ? theme.colors.surface2 : "transparent" })}>

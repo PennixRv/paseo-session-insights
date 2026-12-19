@@ -1,5 +1,5 @@
 import { Children, useState, type ReactNode } from "react";
-import { Text, View, useWindowDimensions, type LayoutChangeEvent, type TextProps } from "react-native";
+import { Platform, Text, View, useWindowDimensions, type LayoutChangeEvent, type TextProps, type TextStyle } from "react-native";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 
 type Theme = PluginHostProps["theme"];
@@ -9,6 +9,14 @@ const metricCenter = 28;
 export const metricRows = 4;
 export const metricSection = 8;
 export const metricSheetBottom = 8;
+
+const clipWidth = { maxWidth: "100%" } as const;
+const webClip = { ...clipWidth, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "clip" } as TextStyle;
+
+export function ClippedText({ style, ...props }: TextProps) {
+  if (Platform.OS === "web") return <Text {...props} style={[style, webClip]} />;
+  return <Text {...props} style={[style, clipWidth]} numberOfLines={1} ellipsizeMode="clip" />;
+}
 
 export function useMetricGrid(theme: Theme) {
   const [width, setWidth] = useState(0);
@@ -45,12 +53,13 @@ export function MetricRow({ children, compact = false }: { children: ReactNode; 
 }
 
 export function MetricText({ theme, children, numeric = false, align = numeric ? "right" : "left", heading = false,
-  single = false, cell = false, ...props }: {
+  single = true, cell = false, fit = false, ...props }: {
   theme: Theme; children: ReactNode; numeric?: boolean; align?: "left" | "right"; heading?: boolean;
-  single?: boolean; cell?: boolean;
+  single?: boolean; cell?: boolean; fit?: boolean;
 } & Pick<TextProps, "testID" | "accessibilityRole" | "accessibilityLabel" | "accessibilityLiveRegion">) {
   const fontSize = metricFontSize(theme);
-  return <Text {...props} numberOfLines={single ? 1 : undefined}
+  const Element = single ? ClippedText : Text;
+  return <Element {...props}
     style={{
       fontSize, lineHeight: Math.ceil(fontSize * 19 / 14),
       color: heading ? metricHeadingColor(theme) : theme.colors.foreground,
@@ -58,8 +67,8 @@ export function MetricText({ theme, children, numeric = false, align = numeric ?
       fontWeight: "400",
       textAlign: align,
       ...(numeric ? { fontVariant: ["tabular-nums"] } : {}),
-      ...(cell ? { flex: 1, minWidth: 0 } : {}),
-    }}>{children}</Text>;
+      ...(cell ? { flex: 1, minWidth: 0 } : fit ? { flexShrink: 1, minWidth: 0 } : {}),
+    }}>{children == null || children === "" ? "\u00a0" : children}</Element>;
 }
 
 export function MetricPair({ theme, label, value, description = `${label}，${value || "暂无数据"}`, testID }: {
@@ -68,7 +77,7 @@ export function MetricPair({ theme, label, value, description = `${label}，${va
   return <View testID={testID} accessible accessibilityLabel={description}
     style={{ flex: 1, minWidth: 0, flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: metricRows }}>
     <View style={{ flexShrink: 1, minWidth: 0 }}><MetricText theme={theme}>{label}</MetricText></View>
-    <MetricText theme={theme} numeric>{value}</MetricText>
+    <MetricText theme={theme} numeric fit>{value}</MetricText>
   </View>;
 }
 

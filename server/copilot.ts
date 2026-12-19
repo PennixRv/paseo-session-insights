@@ -162,14 +162,28 @@ export function createCopilotReader(signal: AbortSignal, config = readSource, fe
         nextUsage = 0;
       }
       const get = viewer(selected, fetchImpl);
-      const quota = readQuota(await get("/usage/github-copilot", AbortSignal.any([signal, AbortSignal.timeout(5_000)])));
+      const next = readQuota(await get("/usage/github-copilot", AbortSignal.any([signal, AbortSignal.timeout(5_000)])));
       if (signal.aborted) return;
+      const prior = reading.state === "enabled" ? reading.quota : undefined;
+      const sameWindow = prior?.resetAt !== undefined && prior.resetAt > clock() &&
+        (next.resetAt === undefined || next.resetAt === prior.resetAt);
+      const sameLimit = sameWindow && !next.unlimited && !prior.unlimited &&
+        (next.limit === undefined || next.limit === prior.limit);
+      const quota = {
+        ...next,
+        resetAt: next.resetAt ?? (sameWindow ? prior.resetAt : undefined),
+        used: next.used ?? (sameLimit ? prior.used : undefined),
+        limit: next.limit ?? (sameLimit ? prior.limit : undefined),
+        percent: next.percent ?? (sameLimit ? prior.percent : undefined),
+      };
+      const quotaStale = quota.resetAt !== next.resetAt || quota.used !== next.used ||
+        quota.limit !== next.limit || quota.percent !== next.percent;
       const retainUsage = quota.resetAt !== undefined && quota.resetAt === usageAt && quota.resetAt > clock();
       if (!retainUsage) nextUsage = 0;
       usageAt = quota.resetAt;
       reading = {
         ...(retainUsage && reading.state === "enabled" ? reading : { state: "enabled" }),
-        quota, quotaStale: false,
+        quota, quotaStale,
       };
       if (quota.resetAt !== undefined) refreshUsage(get, binding, quota.resetAt);
     } catch (error) {

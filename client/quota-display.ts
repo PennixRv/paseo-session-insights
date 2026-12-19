@@ -9,6 +9,9 @@ export function quotaPercent(used: number) {
   return `${rounded >= boundary ? boundary - 0.01 : rounded}%`;
 }
 
+export const quotaStatusLabel = "额度状态";
+export const quotaStatus = (used?: number) => used === undefined ? "" : `${quotaPercent(used)} 已用`;
+
 export function quotaSegments(used: number) {
   return Array.from({ length: 7 }, (_, index) => Math.max(0, Math.min(100, used * 7 - index * 100)));
 }

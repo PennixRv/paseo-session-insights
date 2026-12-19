@@ -69,6 +69,52 @@ test("a partial refresh retains same-account values beyond several retries", asy
   view.dispose();
 });
 
+test("a missing monthly cache rate does not hide its last value or freeze current counters", async () => {
+  const start = Date.parse("2026-12-19T15:56:00Z");
+  const binding = "a".repeat(64);
+  let now = start;
+  let tokens = 95, requests = 41, rate: number | null = 97.35;
+  let currentBinding = binding;
+  const view = createAccountCache(() => now).attach(async statusOnly => statusOnly
+    ? { state: "available", binding: currentBinding }
+    : { ...account, observedAt: now, binding: currentBinding,
+        month: { state: "ready", data: { tokens, requests, cache: rate } } });
+  await view.refresh(false);
+
+  rate = null;
+  for (let i = 0; i < 2; i++) {
+    now += 60_000;
+    tokens += 5;
+    requests++;
+    const snapshot = await view.refresh(false);
+    assert(snapshot?.state === "enabled");
+    assert.deepEqual(snapshot.month?.data, { tokens, requests, cache: 97.35 });
+    assert.deepEqual(snapshot.retainedCache, { month: true });
+  }
+  now += 60_000;
+  rate = 0;
+  let snapshot = await view.refresh(false);
+  assert(snapshot?.state === "enabled");
+  assert.equal(snapshot.month?.data?.cache, 0);
+  assert.equal(snapshot.retainedCache, undefined);
+
+  now += 60_000;
+  rate = null;
+  snapshot = await view.refresh(false);
+  assert(snapshot?.state === "enabled");
+  assert.equal(snapshot.month?.data?.cache, null, "the Shanghai rolling window changed");
+  now += 60_000;
+  rate = 98;
+  await view.refresh(false);
+  now += 60_000;
+  currentBinding = "b".repeat(64);
+  rate = null;
+  snapshot = await view.refresh(false);
+  assert(snapshot?.state === "enabled");
+  assert.equal(snapshot.month?.data?.cache, null, "the old account must not supply a rate");
+  view.dispose();
+});
+
 test("the first frame on another verified daemon shows the same account during refresh", async () => {
   let now = 100;
   const cache = createAccountCache(() => now);

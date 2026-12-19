@@ -1,26 +1,26 @@
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { useEffect, useState, type ReactNode } from "react";
 import { AppState, StyleSheet, View } from "react-native";
-import { accountTitle, type AccountSnapshot } from "../shared/account.ts";
+import { accountTitle } from "../shared/account.ts";
 import { formatAccountTime, formatMetric } from "../shared/format.ts";
-import type { AccountView } from "./account-state.ts";
+import type { AccountDisplay, AccountView } from "./account-state.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricRows, metricSection } from "./metric-grid.tsx";
 import { useMetricReading } from "./metric-reading.ts";
-import { quotaPercent, quotaSegments, quotaTimePercent, quotaTone } from "./quota-display.ts";
+import { quotaSegments, quotaStatus, quotaStatusLabel, quotaTimePercent, quotaTone } from "./quota-display.ts";
 
 export function useAccount(view: AccountView, visible: boolean, enabled = true) {
   return useMetricReading(view, visible, enabled);
 }
 
 function QuotaBars({ used, resetAt, theme, oldQuota, visible }: Pick<PluginSidebarItemProps, "theme"> & {
-  used: number;
-  resetAt: number;
+  used?: number;
+  resetAt?: number;
   oldQuota: boolean;
   visible: boolean;
 }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || resetAt === undefined) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
       const current = Date.now();
@@ -39,21 +39,21 @@ function QuotaBars({ used, resetAt, theme, oldQuota, visible }: Pick<PluginSideb
     };
   }, [resetAt, visible]);
   const { colors } = theme;
-  const elapsed = quotaTimePercent(resetAt, now);
-  if (now >= resetAt * 1000) return null;
+  const current = resetAt !== undefined && now < resetAt * 1000;
+  const elapsed = current ? quotaTimePercent(resetAt, now) : undefined;
   return (
     <View style={{ gap: metricRows }}>
       {[
-        { id: "insights-quota-bar", progress: used, color: colors[quotaTone(used, !oldQuota)], time: false },
+        { id: "insights-quota-bar", progress: current ? used : undefined, color: colors[quotaTone(used, !oldQuota)], time: false },
         { id: "insights-quota-time-bar", progress: elapsed, color: colors.accent, time: true },
       ].map(({ id, progress, color, time }) => (
         <View key={id} testID={id} aria-hidden={!time} accessibilityElementsHidden={!time}
           importantForAccessibility={time ? "auto" : "no-hide-descendants"}
           accessible={time} accessibilityRole={time ? "progressbar" : undefined}
           accessibilityLabel={time ? "七日时间进度" : undefined}
-          accessibilityValue={time ? { min: 0, max: 100, now: Math.floor(elapsed) } : undefined}
+          accessibilityValue={time && elapsed !== undefined ? { min: 0, max: 100, now: Math.floor(elapsed) } : undefined}
           style={{ flexDirection: "row", gap: 2 }}>
-          {quotaSegments(progress).map((fill, index) => <View key={index}
+          {quotaSegments(progress ?? 0).map((fill, index) => <View key={index}
             style={{ flex: 1, height: 4, borderRadius: 2, overflow: "hidden" }}>
             <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.foregroundMuted, opacity: 0.2 }]} />
             {fill > 0 && <View style={{ height: 4, width: `${fill}%`, borderRadius: 2, backgroundColor: color }} />}
@@ -64,21 +64,20 @@ function QuotaBars({ used, resetAt, theme, oldQuota, visible }: Pick<PluginSideb
   );
 }
 
-export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, headerAccessory, offline = false, visible = true }: Pick<PluginSidebarItemProps, "theme"> & {
-  reading: AccountSnapshot | undefined;
+export function AccountMetrics({ reading, theme, narrow, headerAccessory, offline = false, visible = true }: Pick<PluginSidebarItemProps, "theme"> & {
+  reading: AccountDisplay | undefined;
   narrow: boolean;
-  reserveLayout?: boolean;
   headerAccessory?: ReactNode;
   offline?: boolean;
   visible?: boolean;
 }) {
   const snapshot = reading?.state === "enabled" ? reading : undefined;
   const state = reading?.state;
-  const showDetails = !!snapshot || reserveLayout || state === "error" || state === "available" || state === undefined;
   const window = snapshot?.quota.data?.window;
   const cards = snapshot?.quota.data?.cards;
-  const percent = window ? quotaPercent(window.used) : "";
+  const status = quotaStatus(window?.used);
   const periods = ["今日使用", "七日使用", "月度使用"] as const;
+  const periodKeys = ["today", "week", "month"] as const;
   const usageLabels = ["合计消耗", "请求计数", "缓存命中"] as const;
   const timePair = (label: string, instant?: number | string | null, previous = false) => {
     const value = formatAccountTime(instant);
@@ -95,7 +94,8 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
     const retained = !header && (offline || usage[index]?.state === "stale");
     const description = header ? values : usageLabels.map((metric, i) => {
       const value = values[i];
-      return `${metric} ${value ? `${value}${retained ? "，上次读数" : ""}` : "暂无数据"}`;
+      const old = retained || (i === 2 && index !== undefined && snapshot?.retainedCache?.[periodKeys[index]]);
+      return `${metric} ${value ? `${value}${old ? "，上次读数" : ""}` : "暂无数据"}`;
     });
     return (
       <View key={label} accessible accessibilityRole={header ? "header" : undefined}
@@ -119,36 +119,33 @@ export function AccountMetrics({ reading, theme, narrow, reserveLayout = false, 
                 state === "forbidden" ? "ChatGPT，CPA 拒绝读取" : undefined}>{accountTitle(reading)}</MetricText>
             {headerAccessory}
           </View>,
-          showDetails ? <MetricPair theme={theme} label="七日额度" value={window ? `${percent} 已用` : ""}
-            description={window ? `七日额度，${percent} 已用${oldQuota ? "，上次读数" : ""}` : undefined} /> : null,
+          <MetricPair theme={theme} label={quotaStatusLabel} value={status}
+            description={status && oldQuota ? `${quotaStatusLabel}，${status}，上次读数` : undefined} />,
         )}
-        {window && <QuotaBars key={window.resetAt} theme={theme} used={window.used} resetAt={window.resetAt}
-          oldQuota={oldQuota} visible={visible} />}
+        <QuotaBars theme={theme} used={window?.used} resetAt={window?.resetAt} oldQuota={oldQuota} visible={visible} />
       </View>
-      {showDetails && <>
-        <View style={{ gap: metricRows }}>
-          <MetricRow compact={narrow}>
-            {timePair("额度重置", window?.resetAt, oldQuota)}
-            {timePair("订阅到期", snapshot?.subscription.data, snapshot?.subscription.state === "stale")}
-          </MetricRow>
-          {cards && cards.count > 0 && <MetricRow compact={narrow}>
-            <MetricPair theme={theme} label="重置可用" value={`${cards.count} 次`} />
-            {cards.earliest && timePair("最早到期", cards.earliest, oldQuota)}
-          </MetricRow>}
-        </View>
-        <MetricDivider theme={theme} within testID="insights-account-section-divider" />
-        <View style={{ gap: metricRows }}>
-          {usageRow("账户指标", usageLabels)}
-          {periods.map((period, index) => {
-            const data = usage[index]?.data;
-            return usageRow(period, [
-              data ? formatMetric("input", { state: "ready", value: data.tokens }, true) : "",
-              data ? data.requests.toLocaleString("en-US") : "",
-              data?.cache == null ? "" : formatMetric("cache", { state: "ready", value: data.cache }),
-            ], index);
-          })}
-        </View>
-      </>}
+      <View style={{ gap: metricRows }}>
+        <MetricRow compact={narrow}>
+          {timePair("额度重置", window?.resetAt, oldQuota)}
+          {timePair("订阅到期", snapshot?.subscription.data, snapshot?.subscription.state === "stale")}
+        </MetricRow>
+        <MetricRow compact={narrow}>
+          <MetricPair theme={theme} label="重置可用" value={cards ? `${cards.count} 次` : ""} />
+          {timePair("最早到期", cards?.earliest, oldQuota)}
+        </MetricRow>
+      </View>
+      <MetricDivider theme={theme} within testID="insights-account-section-divider" />
+      <View style={{ gap: metricRows }}>
+        {usageRow("账户指标", usageLabels)}
+        {periods.map((period, index) => {
+          const data = usage[index]?.data;
+          return usageRow(period, [
+            data ? formatMetric("input", { state: "ready", value: data.tokens }, true) : "",
+            data ? data.requests.toLocaleString("en-US") : "",
+            data?.cache == null ? "" : formatMetric("cache", { state: "ready", value: data.cache }),
+          ], index);
+        })}
+      </View>
     </View>
   );
 }

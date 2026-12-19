@@ -13,6 +13,7 @@ import { pillIconSize } from "./pill-style.tsx";
 import { collaborationIcons } from "./status-glyphs.ts";
 import { StatusMark, statusColor } from "./status-mark.tsx";
 import { Capsule } from "./pill.tsx";
+import { ClippedText } from "./metric-grid.tsx";
 
 const names = { delegation: "Paseo 协作", teamwork: "Trellis 小队" };
 const panelNames = { delegation: "Paseo Collaboration", teamwork: "Trellis Teamwork" };
@@ -263,9 +264,9 @@ export function installCollaboration(
     return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
         {action("返回列表", back, "ArrowLeft")}
-        <Text accessibilityRole="header" numberOfLines={1} style={{ ...titleStyle, flex: 1 }}>
+        <ClippedText accessibilityRole="header" style={{ ...titleStyle, flex: 1, minWidth: 0 }}>
           {selected?.title ?? "协作者会话"}
-        </Text>
+        </ClippedText>
       </View>}
       <ScrollView ref={list} style={selection ? { display: "none" } : { flexShrink: 1 }}
         onContentSizeChange={props.position && ((_width, height) => {

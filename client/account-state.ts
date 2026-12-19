@@ -1,12 +1,15 @@
 import type { AccountSnapshot } from "../shared/account.ts";
 
 const refreshMs = 60_000;
-type Enabled = Extract<AccountSnapshot, { state: "enabled" }>;
 const slots = ["quota", "subscription", "today", "week", "month"] as const;
 type Slot = typeof slots[number];
+type UsagePeriod = Extract<Slot, "today" | "week" | "month">;
+type WireEnabled = Extract<AccountSnapshot, { state: "enabled" }>;
+type Enabled = WireEnabled & { retainedCache?: Partial<Record<UsagePeriod, true>> };
+export type AccountDisplay = Exclude<AccountSnapshot, WireEnabled> | Enabled;
 type Read = (statusOnly: boolean) => Promise<AccountSnapshot>;
 type Reading = {
-  value?: AccountSnapshot;
+  value?: AccountDisplay;
   checkedAt: number;
   observedAt: number;
   showAccount: boolean;
@@ -45,9 +48,9 @@ export function createAccountCache(clock = Date.now) {
       let verifiedAt = -Infinity;
       let failedAt = -Infinity;
       let pending: Promise<void> | undefined;
-      let checking: Promise<AccountSnapshot | undefined> | undefined;
+      let checking: Promise<AccountDisplay | undefined> | undefined;
       let projection: { value: Enabled; stale: boolean; reset: boolean; dayChanged: boolean; snapshot: Enabled } | undefined;
-      const snapshot = () => {
+      const snapshot = (): AccountDisplay | undefined => {
         if (disposed) return undefined;
         const value = reading.value ?? local.value;
         if (value?.state !== "enabled") return value;
@@ -108,6 +111,7 @@ export function createAccountCache(clock = Date.now) {
           const timestamps = reading.slotAt;
           if (next.state === "enabled") {
             const fresh: Partial<Record<Slot, number>> = {};
+            const retainedCache: Partial<Record<UsagePeriod, true>> = {};
             const sourceAt = next.observedAt ?? now;
             function retain<K extends Slot>(key: K) {
               const value = next.state === "enabled" ? next[key] : undefined;
@@ -133,11 +137,23 @@ export function createAccountCache(clock = Date.now) {
               data: { window: previousWindow, cards: next.quota.data?.cards ?? null },
             } : next.quota;
             const subscription = retain("subscription")!;
-            const today = retain("today")!, week = retain("week")!, month = retain("month");
+            function retainUsage(period: UsagePeriod) {
+              const slot = retain(period);
+              const prior = previous?.state === "enabled" ? previous[period]?.data?.cache : undefined;
+              const at = timestamps?.[period];
+              if (!canRetain || !slot?.data || prior == null || at === undefined ||
+                  shanghaiDay.format(at) !== shanghaiDay.format(sourceAt)) return slot;
+              if (slot.data.cache === null) {
+                retainedCache[period] = true;
+                return { ...slot, data: { ...slot.data, cache: prior } };
+              }
+              return slot;
+            }
+            const today = retainUsage("today")!, week = retainUsage("week")!, month = retainUsage("month");
             reading.value = quota === next.quota && subscription === next.subscription && today === next.today &&
               week === next.week && month === next.month ? next : { ...next, quota,
                 quotaObservedAt: previousQuota && previous?.state === "enabled" ? previous.quotaObservedAt : next.quotaObservedAt,
-                subscription, today, week, month };
+                subscription, today, week, month, retainedCache };
             reading.slotAt = fresh;
           } else {
             reading.value = next;
@@ -199,7 +215,7 @@ export function createAccountCache(clock = Date.now) {
           return Math.min(expires > 0 ? expires : Infinity, reset > 0 ? reset : Infinity, midnight);
         },
         notify,
-        refresh(statusOnly: boolean) {
+        refresh(statusOnly: boolean): Promise<AccountDisplay | undefined> {
           if (disposed) return Promise.resolve(undefined);
           if (statusOnly) {
             return (clock() < verifiedAt + refreshMs ? Promise.resolve() : probe()).then(snapshot);

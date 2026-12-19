@@ -77,6 +77,37 @@ test("usage preserves real zeros, treats a zero cache denominator as unavailable
   assert.deepEqual(result.usage, { input: 0, output: 0, requests: 0, cache: null });
 });
 
+test("partial Copilot quota retains fields only for the same bounded window and viewer", async () => {
+  let time = now;
+  let data = subscription();
+  let token = config.token;
+  const read = createCopilotReader(new AbortController().signal, async () => ({ ...config, token }), async url =>
+    response(new URL(String(url)).pathname === "/usage/github-copilot" ? data : events([])), () => time);
+  await read();
+  data = subscription({ used: undefined, limit: undefined, usedPercent: undefined });
+  time += 60_000;
+  const retained = await read();
+  assert(retained.state === "enabled");
+  assert.equal(retained.quota?.percent, 26.355);
+  assert.equal(retained.quotaStale, true);
+
+  token = "another-synthetic-viewer";
+  time += 60_000;
+  const rebound = await read();
+  assert(rebound.state === "enabled");
+  assert.equal(rebound.quota?.percent, undefined);
+  assert.equal(rebound.quotaStale, false);
+
+  data = subscription();
+  time += 60_000;
+  await read();
+  data = subscription({ resetDate: "2027-02-01", usedPercent: undefined });
+  time = reset;
+  const rolled = await read();
+  assert(rolled.state === "enabled");
+  assert.equal(rolled.quota?.percent, undefined);
+});
+
 test("walks the full page sequence, verifies the first page and does not carry totals into another cycle", async () => {
   let time = now;
   const pages: number[] = [];
