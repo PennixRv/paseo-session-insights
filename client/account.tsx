@@ -129,10 +129,10 @@ export function AccountMetrics({ reading, theme, narrow, headerAccessory, offlin
           {timePair("额度重置", window?.resetAt, oldQuota)}
           {timePair("订阅到期", snapshot?.subscription.data, snapshot?.subscription.state === "stale")}
         </MetricRow>
-        <MetricRow compact={narrow}>
-          <MetricPair theme={theme} label="重置可用" value={cards ? `${cards.count} 次` : ""} />
-          {timePair("最早到期", cards?.earliest, oldQuota)}
-        </MetricRow>
+        {cards && cards.count > 0 && <MetricRow compact={narrow}>
+          <MetricPair theme={theme} label="重置可用" value={`${cards.count} 次`} />
+          {cards.earliest && timePair("最早到期", cards.earliest, oldQuota)}
+        </MetricRow>}
       </View>
       <MetricDivider theme={theme} within testID="insights-account-section-divider" />
       <View style={{ gap: metricRows }}>
