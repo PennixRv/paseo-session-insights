@@ -82,6 +82,9 @@ test("both panels separate five-character lifecycle labels from dynamic informat
     assert.equal([...stage.label].length, 5, stage.label);
   const settled = { ...row, state: "settled" } as const;
   const failed = { ...row, state: "settled_failed" } as const;
+  assert.equal(teamworkRowText({ ...failed, report: "missing", termination: "execution_budget_elapsed" }).status, "执行超时 · 未交报告");
+  assert.equal(teamworkRowText({ ...failed, report: "invalid" }).status, "报告不合格");
+  assert.equal(teamworkRowText({ ...failed, report: "missing", failure: "transport" }).status, "工作未通过 · 未交报告 · 连接中断");
   assert.deepEqual(teamworkPanelRows([row, settled, failed], false), [row]);
   assert.deepEqual(teamworkPanelRows([row, settled, failed], true), [settled, failed]);
 });

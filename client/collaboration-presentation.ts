@@ -58,8 +58,11 @@ export function teamworkRowText(row: TeamworkActivityRow, neighbors: readonly Te
     : row.failure === "unknown" ? "原因未核实" : undefined;
   const lifecycle = row.state === "awaiting_review"
     ? row.report === "awaiting_review" ? "报告待验收" : "报告处理中"
-    : row.report === "accepted" ? "报告已接受" : teamworkStages[row.state].label;
-  const details = [report, reason, row.resumedFrom ? `续接自 ${row.resumedFrom.batch} / ${row.resumedFrom.attempt}` : undefined]
+    : row.report === "accepted" ? "报告已接受"
+    : row.state === "settled_failed" && row.termination === "execution_budget_elapsed" ? "执行超时"
+    : row.state === "settled_failed" && row.report === "invalid" ? "报告不合格"
+    : teamworkStages[row.state].label;
+  const details = [report === lifecycle ? undefined : report, reason, row.resumedFrom ? `续接自 ${row.resumedFrom.batch} / ${row.resumedFrom.attempt}` : undefined]
     .filter(Boolean).join(" · ");
   return {
     title: suffix ? `${title} · ${suffix}` : title,

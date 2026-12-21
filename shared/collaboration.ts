@@ -22,6 +22,7 @@ const teamworkRow = z.object({
     resumedFrom: z.object({ batch: id, attempt: id }).optional(),
     report: z.enum(["missing", "invalid", "awaiting_review", "accepted", "unknown"]).optional(),
     failure: z.enum(["capacity", "transport", "rate_limit", "unavailable", "policy", "permission", "unknown"]).optional(),
+    termination: z.literal("execution_budget_elapsed").optional(),
     endedAt: stamp.optional(),
 });
 export const teamworkSource = z.object({
