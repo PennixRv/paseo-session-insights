@@ -55,7 +55,7 @@ test("one metric can retain the last value while independent readings keep updat
   session.dispose();
 });
 
-test("a linked session keeps its last speed when the newest sample has only first-token timing", async () => {
+test("a linked session retains the last successful pair until the newest request has both measurements", async () => {
   const response = fixtureSnapshot(100);
   const measured = response.metrics.tps;
   const session = createSession(async () => sessionSnapshot(response), Date.now, "same-session-speed");
@@ -64,8 +64,9 @@ test("a linked session keeps its last speed when the newest sample has only firs
   response.metrics.ttft = { state: "ready", value: 4200, sampleAt: 200 };
   await session.refresh();
   assert.deepEqual(session.current().metrics.tps, { ...measured, state: "stale" });
-  assert.equal(session.current().metrics.ttft.state, "ready");
-  response.metrics.tps = { state: "ready", value: 0, sampleAt: 300 };
+  assert.deepEqual(session.current().metrics.ttft, { ...fixtureSnapshot(100).metrics.ttft, state: "stale" });
+  response.metrics.ttft = { state: "ready", value: 4200, sampleAt: 300, requestId: "new-request" };
+  response.metrics.tps = { state: "ready", value: 0, sampleAt: 300, requestId: "new-request" };
   await session.refresh();
   assert.deepEqual(session.current().metrics.tps, response.metrics.tps);
   session.invalidate("different-session-speed");

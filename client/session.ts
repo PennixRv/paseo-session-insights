@@ -8,7 +8,7 @@ type Retained = {
   task?: SessionSnapshot["activeTaskDirectory"];
   fixture?: boolean;
 };
-const sessionKey = Symbol.for("paseo-session-insights/session-cache/v4");
+const sessionKey = Symbol.for("paseo-session-insights/session-cache/v5");
 const app = globalThis as typeof globalThis & { [sessionKey]?: Map<string, Retained> };
 const recentSessions = app[sessionKey] ??= new Map();
 const transient = (state: Metric["state"]) =>
@@ -20,9 +20,21 @@ const keepPrevious = (state: Metric["state"], sameSession: boolean) =>
 function withPrevious(snapshot: SessionSnapshot, previous: Retained, sameSession = false): SessionSnapshot {
   const metrics = { ...snapshot.metrics };
   for (const id of sessionMetricIds) {
+    if (id === "ttft" || id === "tps") continue;
     const prior = previous.metrics[id];
     if (keepPrevious(metrics[id].state, sameSession) && prior)
       metrics[id] = { ...prior, state: "stale" };
+  }
+  const pair = ["ttft", "tps"] as const;
+  const requestId = metrics.ttft.requestId;
+  const complete = requestId !== undefined && metrics.tps.requestId === requestId &&
+    pair.every(id => "value" in metrics[id]);
+  const mayRetain = pair.every(id => keepPrevious(metrics[id].state, sameSession) ||
+    "value" in metrics[id]);
+  if (!complete && mayRetain && pair.every(id => previous.metrics[id])) {
+    for (const id of pair) metrics[id] = { ...previous.metrics[id]!, state: "stale" };
+  } else if (!complete) {
+    for (const id of pair) if ("value" in metrics[id]) metrics[id] = { state: "no-records", source: metrics[id].source };
   }
   return { ...snapshot, metrics,
     fixture: snapshot.fixture || previous.fixture === true,
@@ -69,9 +81,20 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   function publish(snapshot: SessionSnapshot) {
     const sameSession = Boolean(trusted.fixture) === snapshot.fixture;
     for (const id of sessionMetricIds) {
+      if (id === "ttft" || id === "tps") continue;
       const reading = snapshot.metrics[id];
       if ("value" in reading) trusted.metrics[id] = reading;
       else if (!keepPrevious(reading.state, sameSession)) delete trusted.metrics[id];
+    }
+    const pair = ["ttft", "tps"] as const;
+    const requestId = snapshot.metrics.ttft.requestId;
+    const complete = requestId !== undefined && snapshot.metrics.tps.requestId === requestId &&
+      pair.every(id => "value" in snapshot.metrics[id]);
+    if (complete) {
+      for (const id of pair) trusted.metrics[id] = snapshot.metrics[id] as Extract<Metric, { value: unknown }>;
+    } else if (pair.some(id => !keepPrevious(snapshot.metrics[id].state, sameSession) &&
+        !("value" in snapshot.metrics[id]))) {
+      for (const id of pair) delete trusted.metrics[id];
     }
     if (snapshot.activeTaskDirectory !== undefined) trusted.task = snapshot.activeTaskDirectory;
     if (snapshot.fixture || Object.values(snapshot.metrics).some(reading => "value" in reading)) trusted.fixture = snapshot.fixture;

@@ -79,7 +79,7 @@ test("gateway selects one request and sums cleared amounts exactly once", () => 
       { id: "pending", threadId, settled: false }],
   };
   const projection = projectGateway(ledger, threadId, 100, "cchp");
-  assert.deepEqual(projection.ttft, { source: "cchp", observedAt: 100, sampleAt: 2, state: "ready", value: 6, basis: "已查请求中最近完成" });
+  assert.deepEqual(projection.ttft, { source: "cchp", observedAt: 100, sampleAt: 2, requestId: "second", state: "ready", value: 6, basis: "已查请求中最近完成" });
   assert.equal(projection.tps?.sampleAt, projection.ttft?.sampleAt);
   assert.equal(projection.tps?.state, "no-records");
   assert.deepEqual(projection.cost, { source: "cchp", observedAt: 100, state: "partial", value: [{ currency: "USD", amount: "0.3" }] });
@@ -99,7 +99,7 @@ test("gateway performance scope counts two stream candidates independently of fo
     requests: [first, second, first, { ...second, id: "nonstream", streaming: false }],
     charges: [...charges, charges[0]],
   }, "thread", 100, "cchp");
-  assert.deepEqual(reading.ttft, { source: "cchp", observedAt: 100, sampleAt: 2,
+  assert.deepEqual(reading.ttft, { source: "cchp", observedAt: 100, sampleAt: 2, requestId: "second",
     state: "ready", value: 600, basis: "最近 2 条流式请求中最近完成" });
   assert.deepEqual(reading.tps, { ...reading.ttft, value: 50 });
   assert.deepEqual(reading.cost, { source: "cchp", observedAt: 100, state: "partial",
@@ -262,7 +262,7 @@ test("CCHP adapter queries exact thread and key and rejects other rows", async (
   const opts = { baseUrl: "https://gateway.invalid/", token: "fixture-key", apiKeyId: "key1" };
   const old = {
     requestId: "old", sessionId: "thread", apiKeyId: "key1", completedAt: "2026-11-24T02:00:00Z",
-    streaming: true, ttftMs: 400, tpsMilli: 42000, tpsBasis: "ttft", costUnits: 5000000001, adjustedCostUnits: null,
+    streaming: true, status: "succeeded", ttftMs: 400, tpsMilli: 42000, tpsBasis: "ttft", costUnits: 5000000001, adjustedCostUnits: null,
   };
   let calls = 0;
   const read = createCchpReader(opts, async (input, init) => {
@@ -282,8 +282,9 @@ test("CCHP adapter queries exact thread and key and rejects other rows", async (
   });
   const reading = await read("thread", signal);
   assert.equal(calls, 2);
-  assert.equal("value" in reading.ttft! && reading.ttft.value, 1234);
-  assert.equal(reading.tps?.state, "no-records");
+  assert.equal("value" in reading.ttft! && reading.ttft.value, 400);
+  assert.equal(reading.tps?.state, "stale");
+  assert.equal(reading.ttft?.requestId, reading.tps?.requestId);
   assert.equal(reading.cost?.state, "partial");
   assert.deepEqual("value" in reading.cost! && reading.cost.value, [{ currency: "CRED", amount: "0.5000000014" }]);
   const wrong = createCchpReader(opts, async () => Response.json({
@@ -324,7 +325,7 @@ test("CCHP totals the session beyond three pages and refreshes performance betwe
       nextCursor: page < 4 ? String(page + 1) : null,
       items: [{
         requestId: `request-${page}`, sessionId: "thread", apiKeyId: "key1",
-        completedAt: new Date(clock - page).toISOString(), streaming: true,
+        completedAt: new Date(clock - page).toISOString(), streaming: true, status: "succeeded",
         ttftMs: clock, tpsMilli: 42000, tpsBasis: "ttfb",
         costUnits: 10_000_000_000, adjustedCostUnits: null,
       }],
@@ -338,15 +339,15 @@ test("CCHP totals the session beyond three pages and refreshes performance betwe
   });
   clock += 15_000;
   const second = await read("thread", signal);
-  assert.equal(pages, 8);
+  assert.equal(pages, 10);
   assert.deepEqual(second.cost, first.cost);
   assert.equal("value" in second.ttft! && second.ttft.value, clock);
   assert.equal(second.ttft?.state, "ready");
-  assert.equal(second.tps && "basis" in second.tps && second.tps.basis, "最近 3 条流式请求中最近完成");
+  assert.equal(second.tps && "basis" in second.tps && second.tps.basis, "已查请求中最近完成");
   clock += 45_000;
   const next = await read("thread", signal);
   assert.equal(next.cost && "observedAt" in next.cost && next.cost.observedAt, clock);
-  assert.equal(pages, 13);
+  assert.equal(pages, 15);
 });
 
 test("CCHP resumes billing past 2,000 requests and checks the newest stream separately", async () => {
@@ -376,8 +377,8 @@ test("CCHP resumes billing past 2,000 requests and checks the newest stream sepa
         const ordinal = Math.max(0, offset + index - (offset >= 2000 ? 1 : 0));
         return {
           requestId: `req-${ordinal}`, sessionId: "thread", apiKeyId: "key1",
-          completedAt: new Date(clock - ordinal).toISOString(), streaming: true,
-          ttftMs: clock, tpsMilli: 42_000, tpsBasis: "ttfb",
+          completedAt: new Date(60_000 - ordinal).toISOString(), streaming: true, status: "succeeded",
+          ttftMs: 1234, tpsMilli: 42_000, tpsBasis: "ttfb",
           costUnits: 10_000_000_000, adjustedCostUnits: null,
         };
       }),
@@ -399,38 +400,37 @@ test("CCHP resumes billing past 2,000 requests and checks the newest stream sepa
   assert.deepEqual(final.cost, { source: "cchp", observedAt: clock, sampleAt: 60_000, state: "stale",
     basis: "金额截至本轮账本扫描起点",
     value: [{ currency: "CRED", amount: "2030" }] });
-  assert.equal(final.ttft && "value" in final.ttft && final.ttft.value, clock);
+  assert.equal(final.ttft && "value" in final.ttft && final.ttft.value, 1234);
+  assert.equal(final.ttft?.state, "stale");
+  assert.equal(final.ttft?.requestId, "req-0");
 });
 
 test("CCHP ends pagination on the final page while the amount stays partial", async () => {
   const reader = createCchpReader({ baseUrl: "https://gateway.invalid", token: "fixture-key", apiKeyId: "key1" },
     async () => Response.json({ page: { nextCursor: null, totalIsLowerBound: true, items: [
       { requestId: "settled", sessionId: "thread", apiKeyId: "key1", completedAt: new Date(1).toISOString(),
-        streaming: false, adjustedCostUnits: 25_000_000_000 },
-      { requestId: "pending", sessionId: "thread", apiKeyId: "key1", completedAt: null, streaming: true },
+        streaming: false, status: "succeeded", adjustedCostUnits: 25_000_000_000 },
+      { requestId: "pending", sessionId: "thread", apiKeyId: "key1", completedAt: null, streaming: true, status: "in_progress" },
     ] } }), () => 2);
   const { cost } = await reader("thread", new AbortController().signal);
   assert.deepEqual(cost, { source: "cchp", observedAt: 2, state: "partial",
     value: [{ currency: "CRED", amount: "2.5" }] });
 });
 
-test("CCHP keeps fresh performance independent of failed historical billing pages", async () => {
+test("CCHP retains a verified pair without promoting an incomplete scan when historical pages fail", async () => {
   const opts = { baseUrl: "https://gateway.invalid", token: "fixture", apiKeyId: "key1" };
   for (const failure of ["server", "transport", "throttle", "invalid", "cancel"] as const) {
     const lifetime = new AbortController();
     let now = 60_000;
-    let fail = true;
-    let recentFails = false;
-    const row = (id: string) => ({
-      requestId: id, sessionId: "thread", apiKeyId: "key1", completedAt: new Date(now).toISOString(),
-      streaming: true, ttftMs: now, tpsMilli: 42_000, tpsBasis: "ttfb", adjustedCostUnits: 10_000_000_000,
+    let fail = false;
+    let deep = false;
+    const row = (id: string, cutoff: number) => ({
+      requestId: id, sessionId: "thread", apiKeyId: "key1", completedAt: new Date(cutoff).toISOString(),
+      streaming: true, status: "succeeded", ttftMs: cutoff, tpsMilli: 42_000, tpsBasis: "ttfb", adjustedCostUnits: 10_000_000_000,
     });
     const reader = createCchpReader(opts, async input => {
       const url = new URL(String(input));
-      if (!url.searchParams.has("end")) {
-        if (recentFails) return new Response(null, { status: 503 });
-        return Response.json({ page: { items: [row("recent")], nextCursor: null } });
-      }
+      const cutoff = Date.parse(url.searchParams.get("end")!);
       const page = Number(url.searchParams.get("cursor") ?? 0);
       if (page === 10 && fail) {
         if (failure === "cancel") {
@@ -444,21 +444,26 @@ test("CCHP keeps fresh performance independent of failed historical billing page
         if (failure === "throttle") return new Response(null, { status: 429, headers: { "Retry-After": "1" } });
         return Response.json({ page: { items: "invalid", nextCursor: null } });
       }
-      return Response.json({ page: { items: [row(`history-${page}`)], nextCursor: page < 10 ? String(page + 1) : null } });
+      return Response.json({ page: { items: [row(`history-${page}`, cutoff)],
+        nextCursor: deep && page < 10 ? String(page + 1) : null } });
     }, () => now);
     const signal = lifetime.signal;
+    const verified = await reader("thread", signal);
+    assert.equal(verified.ttft?.state, "ready");
+    deep = true;
+    now += 60_001;
     assert.equal((await reader("thread", signal)).cost?.hasMoreBilling, true);
+    fail = true;
     now += 15_000;
     const reading = await reader("thread", signal);
     if (failure === "cancel") {
       for (const metric of Object.values(reading)) assert.deepEqual(metric, { source: "cchp", state: "error" });
       continue;
     }
-    assert.deepEqual(reading.ttft, { source: "cchp", observedAt: now, sampleAt: now,
-      state: "ready", value: now, basis: "已查请求中最近完成" }, failure);
-    assert.deepEqual(reading.tps, { ...reading.ttft, value: 42 }, failure);
+    assert.deepEqual(reading.ttft, { ...verified.ttft, state: "stale" }, failure);
+    assert.deepEqual(reading.tps, { ...verified.tps, state: "stale" }, failure);
     assert.equal(reading.cost?.state, failure === "throttle" ? "rate-limited" :
-      failure === "invalid" ? "error" : "partial", failure);
+      failure === "invalid" ? "error" : "stale", failure);
     if (failure === "throttle") assert.equal(reading.cost?.retryAt, now + 1000);
     fail = false;
     now += 15_000;
@@ -468,17 +473,62 @@ test("CCHP keeps fresh performance independent of failed historical billing page
       assert.equal(recovered.cost?.hasMoreBilling, true);
       recovered = await reader("thread", signal);
     }
-    assert.equal(recovered.ttft?.state, "ready", failure);
+    assert(["ready", "stale"].includes(recovered.ttft?.state ?? ""), failure);
+    assert.equal(recovered.ttft?.requestId, recovered.tps?.requestId);
     assert.equal(recovered.cost?.state, "ready", failure);
     assert.deepEqual(recovered.cost && "value" in recovered.cost && recovered.cost.value,
       [{ currency: "CRED", amount: "11" }], failure);
-    recentFails = true;
-    now += 15_000;
-    const recentFailure = await reader("thread", signal);
-    assert.deepEqual(recentFailure.ttft, { source: "cchp", state: "error" }, failure);
-    assert.deepEqual(recentFailure.tps, { source: "cchp", state: "error" }, failure);
-    assert.equal(recentFailure.cost?.state, "stale", failure);
   }
+});
+
+test("CCHP selects the latest successful completion beyond the warm-page prefix", async () => {
+  const read = createCchpReader({ baseUrl: "https://gateway.invalid", token: "fixture", apiKeyId: "key1" },
+    async input => {
+      const url = new URL(String(input));
+      const page = Number(url.searchParams.get("cursor") ?? 0);
+      const row = (id: string, completed: number, status = "succeeded", tps: number | null = 40500) => ({
+        requestId: id, sessionId: "thread", apiKeyId: "key1", streaming: true, status,
+        completedAt: new Date(completed).toISOString(), ttftMs: completed, tpsMilli: tps, tpsBasis: "ttft",
+        adjustedCostUnits: 0,
+      });
+      return Response.json({ page: { nextCursor: page < 4 ? String(page + 1) : null, items: page === 4
+        ? [row("long-a", 9000), row("long-b", 9000)]
+        : [row(`short-${page}`, 3000), ...(page ? [] : [row("failed", 9999, "failed"),
+          row("not-measured", 9998, "succeeded", null)])] } });
+    }, () => 10000);
+  const { ttft, tps } = await read("thread", new AbortController().signal);
+  assert.equal(ttft?.requestId, "long-b");
+  assert.equal(tps?.requestId, "long-b");
+  assert.equal(ttft && "value" in ttft && ttft.value, 9000);
+  assert.equal(tps && "value" in tps && tps.value, 40.5);
+  assert.equal(ttft?.state, "stale");
+});
+
+test("CCHP performance continues past the billing row limit without publishing an unproven prefix", async () => {
+  let pages = 0;
+  const read = createCchpReader({ baseUrl: "https://gateway.invalid", token: "fixture", apiKeyId: "key1" },
+    async input => {
+      const url = new URL(String(input));
+      const offset = Number(url.searchParams.get("cursor") ?? 0);
+      const end = Math.min(offset + 200, 20_501);
+      pages++;
+      return Response.json({ page: { nextCursor: end < 20_501 ? String(end) : null,
+        items: Array.from({ length: end - offset }, (_, i) => {
+          const n = offset + i;
+          return { requestId: `row-${n}`, sessionId: "thread", apiKeyId: "key1", streaming: true,
+            status: "succeeded", completedAt: new Date(n === 20_500 ? 9999 : 1).toISOString(),
+            ttftMs: n === 20_500 ? 900 : 1, tpsMilli: 42500, tpsBasis: "ttfb", adjustedCostUnits: 1 };
+        }) } });
+    }, () => 10000);
+  const signal = new AbortController().signal;
+  for (let i = 0; i < 10; i++) assert.equal((await read("thread", signal)).ttft?.state, "waiting");
+  const result = await read("thread", signal);
+  assert.equal(result.ttft?.requestId, "row-20500");
+  assert.equal(result.tps?.requestId, "row-20500");
+  assert.equal(result.ttft?.state, "ready");
+  assert.equal(result.cost?.state, "partial");
+  assert.equal(result.cost?.hasMoreBilling, undefined);
+  assert.equal(pages, 103);
 });
 
 test("CCHP resumes validated pages after server and transport failures but discards them on denial", async () => {
@@ -501,7 +551,7 @@ test("CCHP resumes validated pages after server and transport failures but disca
       }
       return Response.json({ page: { nextCursor: cursor ? null : "next", items: [{
         requestId: cursor ?? "start", sessionId: "thread", apiKeyId: "key1", completedAt: new Date(1).toISOString(),
-        adjustedCostUnits: 10_000_000_000, streaming: true, ttftMs: 2300, tpsMilli: 40500, tpsBasis: "ttft",
+        adjustedCostUnits: 10_000_000_000, streaming: true, status: "succeeded", ttftMs: 2300, tpsMilli: 40500, tpsBasis: "ttft",
       }] } });
     }, () => 2);
   for (let i = 0; i < 2; i++) {
@@ -509,10 +559,8 @@ test("CCHP resumes validated pages after server and transport failures but disca
     assert.equal(cost?.state, "partial");
     assert.equal(cost.hasMoreBilling, true);
     assert.deepEqual("value" in cost && cost.value, [{ currency: "CRED", amount: "1" }]);
-    if (i === 0) {
-      assert.equal(ttft && "value" in ttft && ttft.value, 2300);
-      assert.equal(tps && "value" in tps && tps.value, 40.5);
-    }
+    assert.equal("value" in ttft!, false);
+    assert.equal("value" in tps!, false);
   }
   const denied = (await reader("thread", signal)).cost;
   assert.deepEqual(denied, { state: "forbidden", source: "cchp" });

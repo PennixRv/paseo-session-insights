@@ -40,6 +40,7 @@ const fields = {
   source: sources.optional(),
   observedAt: stamp.optional(),
   sampleAt: stamp.optional(),
+  requestId: z.string().min(1).max(256).optional(),
   basis: z.string().max(80).optional(),
   hasMoreBilling: z.literal(true).optional(),
   retryAt: stamp.optional(),

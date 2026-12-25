@@ -9,7 +9,7 @@ export function fixtureSnapshot(observedAt: number): Snapshot {
     activeTaskDirectory: "12-14-organize-project-tasks",
     metrics: Object.fromEntries(metricIds.map((id, index) => [id, {
       state: "ready", value: values[index], source: "fixture", observedAt,
-      ...(id === "ttft" || id === "tps" ? { sampleAt: observedAt, basis: "合成样例" } : {}),
+      ...(id === "ttft" || id === "tps" ? { sampleAt: observedAt, requestId: `fixture-${observedAt}`, basis: "合成样例" } : {}),
     }])) as Snapshot["metrics"],
   };
 }

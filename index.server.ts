@@ -5,7 +5,7 @@ import { readCodex } from "./server/codex.ts";
 import { fixtureSnapshot } from "./server/fixture.ts";
 import { createSnapshotHandler } from "./server/snapshot.ts";
 import { readCurrentTask, readProgress, readTeamwork, runTrellis } from "./server/workflow.ts";
-import { createAccountReader } from "./server/cpa.ts";
+import { createAccountReader } from "./server/sub2api.ts";
 import { accountRpc, type AccountSnapshot } from "./shared/account.ts";
 import { delegationRead } from "./shared/delegation.ts";
 import { readDelegation } from "./server/delegation.ts";

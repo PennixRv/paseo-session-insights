@@ -115,8 +115,8 @@ export function AccountMetrics({ reading, theme, narrow, headerAccessory, offlin
         {pairRow(
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: metricRows }}>
             <MetricText theme={theme} cell heading accessibilityRole="header" testID="insights-account-title"
-              accessibilityLabel={state === "missing-key" ? "ChatGPT，尚未配置 CPA 只读凭据" :
-                state === "forbidden" ? "ChatGPT，CPA 拒绝读取" : undefined}>{accountTitle(reading)}</MetricText>
+              accessibilityLabel={state === "missing-key" ? "ChatGPT，尚未配置 Sub2API 只读凭据" :
+                state === "forbidden" ? "ChatGPT，Sub2API 拒绝读取" : undefined}>{accountTitle(reading)}</MetricText>
             {headerAccessory}
           </View>,
           <MetricPair theme={theme} label={quotaStatusLabel} value={status}
