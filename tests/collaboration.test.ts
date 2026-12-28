@@ -18,13 +18,12 @@ test("Paseo duration units are distinct from Shanghai clock time, including acro
   for (const [seconds, label] of [[0, "0s"], [47, "47s"], [60, "1m"], [754, "12m 34s"],
     [3600, "1h"], [3901, "1h 5m"], [90000, "25h"]] as const) {
     const text = executionText({ startedAt, elapsedMs: seconds * 1000 }, now);
-    assert.equal(text.start, "14:35:08");
-    assert.equal(text.elapsed, label);
+    assert.equal(text.text, `14:35:08·${label}`);
   }
-  assert.equal(executionText({ startedAt }, now).elapsed, "—");
-  assert.equal(executionText(undefined, now).start, "—");
-  assert.equal(executionText({ startedAt }, now + 86400000).start, "12/28 14:35:08");
-  assert.equal(executionText({ startedAt }, Date.parse("2027-01-01T00:00:00Z")).start, "2026/12/28 14:35:08");
+  assert.equal(executionText({ startedAt }, now).text, "14:35:08·—");
+  assert.equal(executionText(undefined, now).text, "—");
+  assert.equal(executionText({ startedAt, elapsedMs: 90000000 }, now + 86400000).text, "12/28 14:35:08·25h");
+  assert.equal(executionText({ startedAt }, Date.parse("2027-01-01T00:00:00Z")).text, "2026/12/28 14:35:08·—");
 });
 
 test("terminal states never keep either activity pill on the rail; a new run restores it", () => {

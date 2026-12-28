@@ -265,10 +265,7 @@ export function installCollaboration(
     const timingStyle = { ...pillLabelStyle(theme), textAlign: "right" as const };
     const now = Date.now();
     const timing = (value: ReturnType<typeof executionText>) =>
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, justifyContent: "flex-end" }}>
-        <Text style={timingStyle}>{value.start.replace(" ", "\n")}</Text>
-        <Text style={[timingStyle, { minWidth: (timingStyle.fontSize ?? 14) * 4.8 }]}>{value.elapsed}</Text>
-      </View>;
+      <Text style={timingStyle}>{value.text}</Text>;
     const lineStyle = { flex: 1, minWidth: 0, gap: grid.narrow ? 2 : 8,
       flexDirection: grid.narrow ? "column" as const : "row" as const };
     const reserveAction = dVisible.some(row => row.conversation && delegation?.controller && liveVerified);

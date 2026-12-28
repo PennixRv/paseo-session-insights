@@ -11,7 +11,7 @@ const executionDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shangha
 
 // Match Paseo's live timer: seconds below an hour, whole minutes thereafter.
 export function executionText(execution: TeamworkActivityRow["execution"], now: number) {
-  if (!execution) return { start: "—", elapsed: "—", description: "执行时间未核实" };
+  if (!execution) return { text: "—", description: "执行时间未核实" };
   const { startedAt, elapsedMs } = execution;
   const date = executionDate.format(startedAt);
   const today = executionDate.format(now);
@@ -26,7 +26,7 @@ export function executionText(execution: TeamworkActivityRow["execution"], now: 
       : minutes ? `${minutes}m${seconds % 60 ? ` ${seconds % 60}s` : ""}` : `${seconds}s`;
   }
   const duration = elapsed === "—" ? "时长未核实" : `已执行 ${elapsed}`;
-  return { start: prefix + clock, elapsed, description: `北京时间 ${date} ${clock} 开始，${duration}` };
+  return { text: `${prefix}${clock}·${elapsed}`, description: `北京时间 ${date} ${clock} 开始，${duration}` };
 }
 
 export function delegationRowKey(row: DelegationActivityRow) {
