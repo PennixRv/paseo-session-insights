@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { observeCollaboration } from "../client/collaboration-state.ts";
-import { activityCoverage, collaborationPill, delegationRowKey, delegationStages, lastVerifiedActivity, newTeamworkFailures, selectedDelegationRow, teamworkPanelRows, teamworkRowText, teamworkStages } from "../client/collaboration-presentation.ts";
+import { activityCoverage, collaborationPill, delegationRowKey, delegationStages, executionText, historyLabel, lastVerifiedActivity, newTeamworkFailures, selectedDelegationRow, teamworkPanelRows, teamworkRowText, teamworkStages } from "../client/collaboration-presentation.ts";
 import { createCollaborationReader } from "../server/collaboration.ts";
 import { unavailableCollaboration } from "../shared/collaboration.ts";
 
@@ -11,6 +11,21 @@ const start = { root: "/project", serverId: "host", thread: "thread" };
 const childId = "child-id";
 const attempt = "1".repeat(32);
 const digest = "2".repeat(64);
+
+test("Paseo duration units are distinct from Shanghai clock time, including across midnight", () => {
+  const startedAt = Date.parse("2026-12-28T06:35:08Z");
+  const now = startedAt + 60_000;
+  for (const [seconds, label] of [[0, "0s"], [47, "47s"], [60, "1m"], [754, "12m 34s"],
+    [3600, "1h"], [3901, "1h 5m"], [90000, "25h"]] as const) {
+    const text = executionText({ startedAt, elapsedMs: seconds * 1000 }, now);
+    assert.equal(text.start, "14:35:08");
+    assert.equal(text.elapsed, label);
+  }
+  assert.equal(executionText({ startedAt }, now).elapsed, "—");
+  assert.equal(executionText(undefined, now).start, "—");
+  assert.equal(executionText({ startedAt }, now + 86400000).start, "12/28 14:35:08");
+  assert.equal(executionText({ startedAt }, Date.parse("2027-01-01T00:00:00Z")).start, "2026/12/28 14:35:08");
+});
 
 test("terminal states never keep either activity pill on the rail; a new run restores it", () => {
   const value = unavailableCollaboration(start.thread);
@@ -38,6 +53,19 @@ test("terminal states never keep either activity pill on the rail; a new run res
     [["review", 1], ["reconciling", 1], ["running", 2], ["pending", 1], ["preparing", 1]]);
   assert.deepEqual(collaborationPill("teamwork", value, false, true)?.parts.map(({ mark, count }) => [mark, count]),
     [["blocked", 1], ["review", 2], ["running", 3], ["reconciling", 1], ["pending", 1], ["idle", 3]]);
+});
+
+test("history uses verified totals, not the length of the first page", () => {
+  const value = unavailableCollaboration(start.thread);
+  value.teamwork.coverage = value.delegation.coverage = "complete";
+  value.teamwork.historyCoverage = "complete";
+  value.teamwork.counts.settled = 129;
+  value.teamwork.counts.settled_failed = 2;
+  value.teamwork.historyMore = value.delegation.more = true;
+  assert.equal(historyLabel("teamwork", value, false), "查看已结束（131）");
+  assert.equal(historyLabel("delegation", value, false), "查看已结束");
+  value.teamwork.coverage = "partial";
+  assert.equal(historyLabel("teamwork", value, false), "查看已结束");
 });
 
 test("history and empty or unverified reads never add an activity pill", () => {
@@ -78,6 +106,7 @@ test("both panels separate five-character lifecycle labels from dynamic informat
   assert.equal(teamworkRowText({ ...row, report: "awaiting_review" }).status, "报告待验收");
   assert.equal(teamworkRowText({ ...row, state: "settled", report: "accepted" }).status, "报告已接受");
   assert.equal(teamworkRowText({ ...row, assignment: null, member: null, state: "settling" }).lifecycle, "批次结算中");
+  assert.equal(teamworkRowText({ ...row, assignment: null, member: null, state: "needs_reconciliation" }).lifecycle, "批次待核对");
   for (const stage of [...Object.values(delegationStages), ...Object.values(teamworkStages)])
     assert.equal([...stage.label].length, 5, stage.label);
   const settled = { ...row, state: "settled" } as const;
@@ -187,15 +216,36 @@ const delegation = {
     binding: digest, control: digest, serverId: start.serverId, reconciling: false,
     archived: false, archiveable: false, evidence: ".trellis/tasks/child" }],
 };
-function fakePaseo(getAttempt: () => string, status = "idle") {
+function fakePaseo(getAttempt: () => string, status = "idle", activeTurn?: {turnId: string; startedAt: string}) {
   return { agents: { ref(id: string) {
     return { address: { serverId: "host", agentId: id },
       refresh: async () => ({ agent: {
-        id, status, archivedAt: null, workspaceId: "child-workspace",
+        id, status, activeTurn, archivedAt: null, workspaceId: "child-workspace",
         labels: { "trellis.attempt": getAttempt(), "trellis.control": digest, "trellis.child": childId },
       } }) };
   } } } as unknown as PluginHandlerContext["paseo"];
 }
+
+test("only the consumed execution turn supplies a delegation clock", async () => {
+  const turn = { turnId: "current", startedAt: "2026-12-28T06:35:08Z" };
+  const startedAt = Date.parse(turn.startedAt);
+  const read = createCollaborationReader(async () => start, async () => ({
+    ...delegation, rows: [{ ...delegation.rows[0], stage: "running", executionTurnId: turn.turnId }],
+  }), new AbortController().signal);
+  const now = Date.now;
+  Date.now = () => startedAt + 754_000;
+  try {
+    const project = async (active?: typeof turn) =>
+      (await read(fakePaseo(() => attempt, "running", active), target, "delegation")).delegation.rows[0];
+    const current = await project(turn);
+    assert.deepEqual(current.execution, { startedAt, elapsedMs: 754_000 });
+    assert.ok(!("executionTurnId" in current));
+    assert.equal((await project({ ...turn, turnId: "newer" })).execution, undefined);
+    assert.equal((await project()).execution, undefined);
+  } finally {
+    Date.now = now;
+  }
+});
 
 test("two callers share a read; a replaced attempt cannot open its old conversation", async () => {
   let activeAttempt = attempt;
@@ -260,6 +310,38 @@ test("an explicit action check does not share an earlier observation", async () 
   assert.deepEqual(current.delegation.rows, []);
   release(delegation);
   assert.deepEqual((await earlier).delegation.rows, []);
+});
+
+test("unknown rows do not erase known Teamwork activity or history", async () => {
+  const base = { scope: "project", project: "p", channel: "channel", generation: "gen",
+    revision: 10, batch: "batch", assignment: "work", member: "reviewer", attempt: "a" };
+  const row = { ...base, state: "awaiting_review", report: "awaiting_review", execution: { startedAt: 10, elapsedMs: 90 } };
+  const terminal = { ...base, assignment: "previous", state: "settled", report: "accepted" };
+  const team = {
+    ...unavailableCollaboration(start.thread).teamwork, version: 2, owner: start.thread,
+    coverage: "complete", activeCoverage: "complete", historyCoverage: "complete",
+    rows: [row, { ...base, assignment: "new", state: "future_state" }, terminal],
+    counts: { ...unavailableCollaboration(start.thread).teamwork.counts, awaiting_review: 1, settled: 1, future_state: 1 },
+    history: [terminal, { ...terminal, report: "future_report" }], historyMore: true,
+  };
+  const read = createCollaborationReader(async () => start, async () => team, new AbortController().signal);
+  const result = await read(fakePaseo(() => attempt), target, "teamwork");
+  assert.equal(result.teamwork.coverage, "partial");
+  assert.equal(result.teamwork.activeCoverage, "partial");
+  assert.equal(result.teamwork.historyCoverage, "partial");
+  assert.deepEqual(result.teamwork.rows, [row, terminal]);
+  assert.deepEqual(result.teamwork.history, [terminal]);
+  assert.equal(result.teamwork.historyMore, true);
+  assert.equal(result.teamwork.counts.awaiting_review, 1);
+});
+
+test("a changed review stage cannot remain visible as the earlier candidate", async () => {
+  let calls = 0;
+  const read = createCollaborationReader(async () => start, async () => calls++ === 0 ? delegation :
+    { ...delegation, rows: [{ ...delegation.rows[0], stage: "blocked" }] }, new AbortController().signal);
+  const result = await read(fakePaseo(() => attempt), target, "delegation");
+  assert.equal(result.delegation.rows.some(row => row.stage === "candidate"), false);
+  assert.equal(result.delegation.coverage, "partial");
 });
 
 test("a slow Paseo projection never holds a Teamwork read", async () => {

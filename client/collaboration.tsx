@@ -5,22 +5,21 @@ import { copyText, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, Text, useWindowDimensions, View, type ScrollView as ScrollViewHandle, type StyleProp, type ViewStyle } from "react-native";
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
-import { activityCoverage, collaborationPill, delegationRowKey as dKey, delegationStages, lastVerifiedActivity, newTeamworkFailures, selectedDelegationRow, teamworkDisplayTitles, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind } from "./collaboration-presentation.ts";
+import { activityCoverage, collaborationPill, delegationRowKey as dKey, delegationStages, executionText, historyLabel, lastVerifiedActivity, newTeamworkFailures, selectedDelegationRow, teamworkDisplayTitles, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
 import type { SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
-import { pillIconSize } from "./pill-style.tsx";
+import { pillIconSize, pillLabelStyle } from "./pill-style.tsx";
 import { collaborationIcons } from "./status-glyphs.ts";
 import { StatusMark, statusColor } from "./status-mark.tsx";
 import { Capsule } from "./pill.tsx";
-import { ClippedText } from "./metric-grid.tsx";
+import { ClippedText, useMetricGrid } from "./metric-grid.tsx";
 
 const names = { delegation: "Paseo 协作", teamwork: "Trellis 小队" };
 const panelNames = { delegation: "Paseo Collaboration", teamwork: "Trellis Teamwork" };
-const tKey = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch, row.assignment, row.member]);
+const tKey = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch, row.assignment, row.member, row.attempt]);
 const tBatch = (row: TeamworkActivityRow) => JSON.stringify([row.scope, row.project, row.channel, row.generation, row.batch]);
 const dDone = (row: DelegationActivityRow) => delegationStages[row.stage].terminal;
-const tDone = (row: TeamworkActivityRow) => teamworkStages[row.state].terminal;
 const quiet = () => () => {};
 const unset = () => undefined;
 
@@ -122,6 +121,7 @@ export function installCollaboration(
     const selected = selectedDelegationRow(delegation, selection);
     const toast = useToast();
     const { height } = useWindowDimensions();
+    const grid = useMetricGrid(theme);
     const panelHeight = layout.compact ? Math.min(580, Math.floor(height * 0.65)) : Math.min(440, Math.floor(height * 0.65));
     const liveCoverage = activityCoverage(kind, current?.value);
     const liveVerified = online && !current?.stale && liveCoverage === "complete";
@@ -242,14 +242,16 @@ export function installCollaboration(
     const dRows = delegation?.rows ?? [];
     const page = historyPage?.thread === entry?.runtimeId ? historyPage : undefined;
     const tRows = (history ? page?.rows ?? (historyBatch ? [] : team?.history ?? team?.rows) : team?.rows) ?? [];
-    const closed = kind === "delegation" ? dRows.filter(dDone).length : (team?.history ?? tRows.filter(tDone)).length;
+    const historyAction = historyLabel(kind, current?.value, history);
     const dVisible = dRows.filter(row => history ? dDone(row) : !dDone(row));
     const tVisible = teamworkPanelRows(tRows, history).filter(row => !historyBatch || tBatch(row) === historyBatch);
     const tTitles = teamworkDisplayTitles(tVisible);
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
     const coverage = history && kind === "teamwork" ?
       (page || historyBatch ? page?.coverage : team?.historyCoverage) : liveCoverage;
-    const verifiedEmpty = !message && !readingHistory && visibleCount === 0 && online &&
+    const omitted = kind === "delegation" ? delegation?.more : !history && team?.more &&
+      Boolean(team.rows.every(row => !teamworkStages[row.state].terminal));
+    const verifiedEmpty = !message && !readingHistory && !omitted && visibleCount === 0 && online &&
       !current?.stale && !current?.refreshing && coverage === "complete";
     const canRetry = online && observer && !current?.refreshing && !readingHistory &&
       (message || !verifiedEmpty && !visibleCount);
@@ -260,8 +262,18 @@ export function installCollaboration(
     const divider = (index: number, length: number) => index + 1 < length
       ? { borderBottomWidth: 1, borderBottomColor: colors.border } : undefined;
     const rowTitleStyle = { ...titleStyle, minWidth: 0, overflowWrap: "anywhere" } as const;
+    const timingStyle = { ...pillLabelStyle(theme), textAlign: "right" as const };
+    const now = Date.now();
+    const timing = (value: ReturnType<typeof executionText>) =>
+      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8, justifyContent: "flex-end" }}>
+        <Text style={timingStyle}>{value.start.replace(" ", "\n")}</Text>
+        <Text style={[timingStyle, { minWidth: (timingStyle.fontSize ?? 14) * 4.8 }]}>{value.elapsed}</Text>
+      </View>;
+    const lineStyle = { flex: 1, minWidth: 0, gap: grid.narrow ? 2 : 8,
+      flexDirection: grid.narrow ? "column" as const : "row" as const };
+    const reserveAction = dVisible.some(row => row.conversation && delegation?.controller && liveVerified);
 
-    return <View style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
+    return <View onLayout={grid.onLayout} style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
         {action("返回列表", back, "ArrowLeft")}
         <ClippedText accessibilityRole="header" style={{ ...titleStyle, flex: 1, minWidth: 0 }}>
@@ -308,34 +320,41 @@ export function installCollaboration(
           const key = dKey(row);
           const status = delegationStages[row.stage];
           const canOpenChat = Boolean(row.conversation && delegation?.controller && liveVerified);
-          const details = `${status.label}${row.archived ? "，会话已归档" : ""}`;
+          const time = executionText(row.execution, now);
+          const details = `${status.label}${row.archived ? "，会话已归档" : ""}，${time.description}`;
           return <View key={key} style={[{ flexDirection: "row", alignItems: "center" }, divider(index, dVisible.length)]}>
             <TrackButton rowRef={element => { if (element) rowRefs.current.set(key, element); else rowRefs.current.delete(key); }}
               label={`${row.title}，${details}，${canOpenChat ? "打开会话" : "查看工作包证据"}`}
               onPress={() => { void open(row, !canOpenChat); }} testID="delegation-activity-row" busy={opening === key}
               highlight={colors.surface2} style={[rowStyle, { flex: 1 }]}>
               <StatusMark mark={status.mark} colors={colors} fresh={liveVerified} active={liveVerified && !history && !selection} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={rowTitleStyle}>{row.title}</Text>
-                {row.archived && <Text style={statusTextStyle}>会话已归档</Text>}
+              <View style={lineStyle}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={rowTitleStyle}>{row.title}</Text>
+                  {row.archived && <Text style={statusTextStyle}>会话已归档</Text>}
+                </View>
+                {timing(time)}
               </View>
-              <Text style={[statusTextStyle, { flexShrink: 0, textAlign: "right" }]}>{status.label}</Text>
             </TrackButton>
-            {canOpenChat && action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")}
+            {canOpenChat ? action(`查看${row.title}的工作包证据`, () => { void open(row, true); }, "FileText")
+              : reserveAction && <View style={{ width: itemHeight }} />}
           </View>;
         }) : tVisible.map((row, index) => {
-          const { lifecycle, details } = teamworkRowText(row);
+          const { lifecycle, details, status } = teamworkRowText(row);
+          const time = executionText(row.execution, now);
           const { title, ordinal, detail } = tTitles.get(row)!;
+          const description = `${detail}，${status}，${time.description}`;
           const copyId = row.codexSessionId;
-          const titleText = <View>
+          const note = row.state === "settled_failed" && lifecycle !== teamworkStages[row.state].label ? status : details;
+          const titleText = <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={rowTitleStyle}>{title}{ordinal ? ` #${ordinal}` : ""}</Text>
-            {!!details && <Text style={[rowTitleStyle, { color: colors.foregroundMuted }]}>{details}</Text>}
+            {!!note && <Text style={[rowTitleStyle, { color: colors.foregroundMuted }]}>{note}</Text>}
           </View>;
           const canCopy = online && !current?.stale && coverage === "complete" && !readingHistory;
           return <View key={tKey(row)} testID="teamwork-activity-row" style={[rowStyle, divider(index, tVisible.length)]}>
             <StatusMark mark={teamworkStages[row.state].mark} colors={colors} fresh={liveVerified} active={liveVerified && !history} />
             {copyId && entry && canCopy ? <TrackButton testID="teamwork-copy-session-id"
-              label={`复制 ${detail} 的 Codex 会话 ID`} highlight={colors.surface2} style={{ flex: 1, minWidth: 0 }}
+              label={`${description}，复制 Codex 会话 ID`} highlight={colors.surface2} style={lineStyle}
               onPress={() => {
                 const matching = history ? page?.rows ?? observer?.get().value?.teamwork.history :
                   observer?.get().value?.teamwork.rows;
@@ -346,15 +365,17 @@ export function installCollaboration(
                   toast.error("当前会话已不可用"); return;
                 }
                 void copyText(copyId).then(() => toast.show("已复制会话 ID"), () => toast.error("无法复制会话 ID"));
-              }}>{titleText}</TrackButton> : <View style={{ flex: 1, minWidth: 0 }}
-                accessible accessibilityLabel={detail}>{titleText}</View>}
-            <Text style={[statusTextStyle, { flexShrink: 0, textAlign: "right" }]}>{lifecycle}</Text>
+              }}>{titleText}{timing(time)}</TrackButton>
+              : <View style={lineStyle} accessible accessibilityLabel={description}>
+                  {titleText}{timing(time)}
+                </View>}
           </View>;
         })}
-        {(history || closed > 0) && <TrackButton label={history ? "查看未结活动" : `查看已结束（${closed}）`}
+        {omitted && <Text style={statusTextStyle}>只显示前 128 条记录，仍有其他记录未显示。</Text>}
+        {historyAction && <TrackButton label={historyAction}
           highlight={colors.surface2} onPress={() => { setHistoryPage(undefined); setHistoryBatch(undefined); setHistory(!history); }} style={rowStyle}>
           <Icon name={history ? "List" : "History"} size={14} color={colors.foregroundMuted} />
-          <Text style={statusTextStyle}>{history ? "查看未结活动" : `查看已结束（${closed}）`}</Text>
+          <Text style={statusTextStyle}>{historyAction}</Text>
         </TrackButton>}
         {kind === "teamwork" && history && (page || !historyBatch && team?.historyMore) &&
           <View style={[rowStyle, { justifyContent: "space-between" }]}>
@@ -367,6 +388,7 @@ export function installCollaboration(
       </ScrollView>
       {selection && <View style={{ flex: 1, minHeight: 0 }}>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
+            {selected && <Text style={statusTextStyle}>{delegationStages[selected.stage].label} · {executionText(selected.execution, now).description}</Text>}
             {selected && <Text selectable style={statusTextStyle}>任务记录：{selected.evidence}</Text>}
             {selected?.review?.headCommit && <Text selectable style={statusTextStyle}>提交：{selected.review.headCommit}</Text>}
             {selected?.review && <Text style={statusTextStyle}>

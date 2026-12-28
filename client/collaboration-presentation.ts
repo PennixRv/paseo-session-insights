@@ -4,6 +4,31 @@ export type CollaborationKind = "delegation" | "teamwork";
 export type CollaborationMark = "blocked" | "running" | "review" | "reconciling" | "pending" | "preparing" | "idle" | "done" | "failed";
 type StagePresentation = { label: string; mark: CollaborationMark; terminal?: true };
 
+const executionClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Shanghai", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit",
+});
+const executionDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+
+// Match Paseo's live timer: seconds below an hour, whole minutes thereafter.
+export function executionText(execution: TeamworkActivityRow["execution"], now: number) {
+  if (!execution) return { start: "—", elapsed: "—", description: "执行时间未核实" };
+  const { startedAt, elapsedMs } = execution;
+  const date = executionDate.format(startedAt);
+  const today = executionDate.format(now);
+  const clock = executionClock.format(startedAt);
+  const prefix = date === today ? "" : `${date.slice(date.slice(0, 4) === today.slice(0, 4) ? 5 : 0).replaceAll("-", "/")} `;
+  const seconds = elapsedMs === undefined ? undefined : Math.floor(elapsedMs / 1000);
+  let elapsed = "—";
+  if (seconds !== undefined) {
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    elapsed = hours ? `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`
+      : minutes ? `${minutes}m${seconds % 60 ? ` ${seconds % 60}s` : ""}` : `${seconds}s`;
+  }
+  const duration = elapsed === "—" ? "时长未核实" : `已执行 ${elapsed}`;
+  return { start: prefix + clock, elapsed, description: `北京时间 ${date} ${clock} 开始，${duration}` };
+}
+
 export function delegationRowKey(row: DelegationActivityRow) {
   return JSON.stringify([row.childId, row.binding, row.attempt]);
 }
@@ -58,6 +83,7 @@ export function teamworkRowText(row: TeamworkActivityRow, neighbors: readonly Te
     : row.failure === "unknown" ? "原因未核实" : undefined;
   const lifecycle = row.state === "awaiting_review"
     ? row.report === "awaiting_review" ? "报告待验收" : "报告处理中"
+    : row.state === "needs_reconciliation" && !row.assignment && !row.member ? "批次待核对"
     : row.report === "accepted" ? "报告已接受"
     : row.state === "settled_failed" && row.termination === "execution_budget_elapsed" ? "执行超时"
     : row.state === "settled_failed" && row.report === "invalid" ? "报告不合格"
@@ -87,6 +113,19 @@ export function teamworkDisplayTitles(rows: readonly TeamworkActivityRow[]) {
 
 export function teamworkPanelRows(rows: readonly TeamworkActivityRow[], history: boolean) {
   return rows.filter(row => Boolean(teamworkStages[row.state].terminal) === history);
+}
+
+export function historyLabel(kind: CollaborationKind, value: Collaboration | undefined, history: boolean) {
+  if (history) return "查看未结活动";
+  if (!value) return undefined;
+  const view = value[kind];
+  const count = kind === "teamwork"
+    ? value.teamwork.counts.settled + value.teamwork.counts.settled_failed
+    : value.delegation.counts.integrated + value.delegation.counts.retained;
+  if (view.coverage !== "complete" || kind === "delegation" && view.more ||
+      kind === "teamwork" && value.teamwork.historyCoverage !== "complete")
+    return count || view.more ? "查看已结束" : undefined;
+  return count ? `查看已结束（${count}）` : undefined;
 }
 
 export function newTeamworkFailures(rows: readonly TeamworkActivityRow[], since: number, complete: boolean,
@@ -132,5 +171,7 @@ export function collaborationPill(kind: CollaborationKind, value: Collaboration 
 export function activityCoverage(kind: CollaborationKind, value?: Collaboration) {
   if (kind === "teamwork" && value?.teamwork.coverage !== "unavailable")
     return value?.teamwork.activeCoverage ?? "partial";
+  if (kind === "delegation" && value?.delegation.more && value.delegation.coverage === "complete")
+    return "partial";
   return value?.[kind].coverage ?? "unavailable";
 }

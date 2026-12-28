@@ -5,6 +5,10 @@ import { targetSchema } from "./metrics.ts";
 
 const id = z.string().min(1).max(128);
 const stamp = z.number().int().nonnegative();
+const execution = z.object({
+  startedAt: stamp.positive().max(8_640_000_000_000_000),
+  elapsedMs: stamp.optional(),
+}).strict().optional();
 const coverage = z.enum(["complete", "partial", "unavailable"]);
 export const teamworkStates = ["queued", "running", "idle", "awaiting_review", "settling",
   "needs_reconciliation", "settled", "settled_failed"] as const;
@@ -13,18 +17,19 @@ export const delegationStates = ["preparing", "pending", "running", "blocked", "
 const teamworkCounts = z.record(z.enum(teamworkStates), stamp);
 const delegationCounts = z.record(z.enum(delegationStates), stamp);
 const binding = z.string().regex(/^(?:sha256:)?[a-f0-9]{64}$/);
-const teamworkRow = z.object({
+export const teamworkRow = z.object({
     scope: z.enum(["project", "global"]), project: z.string().min(1).max(512), channel: id,
     revision: stamp, generation: id, batch: id.nullable(), member: id.nullable(), assignment: id.nullable(),
     state: z.enum(teamworkStates),
     attempt: id.optional(),
     codexSessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
-    resumedFrom: z.object({ batch: id, attempt: id }).optional(),
+    resumedFrom: z.object({ batch: id, attempt: id }).strict().optional(),
     report: z.enum(["missing", "invalid", "awaiting_review", "accepted", "unknown"]).optional(),
     failure: z.enum(["capacity", "transport", "rate_limit", "unavailable", "policy", "permission", "unknown"]).optional(),
     termination: z.literal("execution_budget_elapsed").optional(),
     endedAt: stamp.optional(),
-});
+    execution,
+}).strict();
 export const teamworkSource = z.object({
   version: z.literal(2), owner: id, observedAt: stamp, coverage: z.enum(["complete", "partial"]),
   scanStartedAt: stamp.optional(),
@@ -35,15 +40,22 @@ export const teamworkSource = z.object({
   history: z.array(teamworkRow).max(128).optional(),
   historyMore: z.boolean().optional(),
 });
+export const teamworkEnvelope = teamworkSource.extend({
+  counts: z.record(z.string(), stamp),
+  rows: z.array(z.unknown()).max(128),
+  history: z.array(z.unknown()).max(128).optional(),
+});
 export const delegationSourceRow = delegationRow.extend({
   childId: id, control: binding, binding, serverId: id.nullable(), reconciling: z.boolean(),
-});
+  executionTurnId: z.string().min(1).max(512).optional(),
+}).strict();
 export const delegationSource = z.object({
   version: z.literal(2), owner: id, serverId: id, controller: id.nullable(), observedAt: stamp,
   coverage: z.enum(["complete", "partial"]), rows: z.array(z.unknown()).max(128), more: z.boolean(),
 });
 export const delegationActivityRow = delegationRow.omit({ stage: true }).extend({
   childId: id, binding, stage: z.enum(delegationStates),
+  execution,
   conversation: z.object({ agentId: id, workspaceId: id, closed: z.boolean() }).nullable(),
 });
 

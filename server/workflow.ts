@@ -42,10 +42,16 @@ export function runTrellis(args: string[], cwd: string, timeout: number, signal:
 }
 
 export async function readCurrentTask(cwd: string, threadId: string, signal: AbortSignal) {
-  if (!isAbsolute(cwd)) return undefined;
+  if (!isAbsolute(cwd) || !threadId.trim()) return undefined;
   try {
     if (!(await stat(join(cwd, ".trellis", "tasks"))).isDirectory())
       return { activeTaskTitle: null, activeTaskDirectory: null };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return { activeTaskTitle: null, activeTaskDirectory: null };
+    return undefined;
+  }
+  try {
     // Use the installed owner CLI and only the selected Codex thread, never the daemon's task context.
     const script = join(homedir(), ".local", "lib", "node_modules", "@pennixrv", "trellis", "dist", "templates", "trellis", "scripts", "task.py");
     const result = await new Promise<z.infer<typeof currentTask>>((resolve, reject) => {
@@ -70,9 +76,7 @@ export async function readCurrentTask(cwd: string, threadId: string, signal: Abo
       activeTaskTitle: (task.title?.trim() || task.id?.trim())?.replace(/\s+/g, " ").slice(0, 512),
       activeTaskDirectory: basename(task.dir),
     };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { activeTaskTitle: null, activeTaskDirectory: null };
+  } catch {
     return undefined;
   }
 }

@@ -1,7 +1,7 @@
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import {
   collaborationOutput, delegationSource, delegationSourceRow, emptyDelegationCounts,
-  teamworkSource, unavailableCollaboration, type Collaboration, type DelegationActivityRow,
+  teamworkEnvelope, teamworkRow, teamworkSource, unavailableCollaboration, type Collaboration, type DelegationActivityRow,
 } from "../shared/collaboration.ts";
 import type { Target } from "../shared/metrics.ts";
 
@@ -14,6 +14,26 @@ function binding(subject: Subject | null) {
   return subject && JSON.stringify([subject.root, subject.serverId, subject.thread]);
 }
 
+function teamwork(value: unknown, subject: Subject): Collaboration["teamwork"] {
+  const { version, owner, ...view } = teamworkEnvelope.parse(value);
+  if (owner !== subject.thread) throw new Error("Teamwork ownership differs");
+  const rows = (items: unknown[], key: "activeCoverage" | "historyCoverage") => items.flatMap(item => {
+    const parsed = teamworkRow.safeParse(item);
+    if (parsed.success) return [parsed.data];
+    view.coverage = view[key] = "partial";
+    return [];
+  });
+  const counts = teamworkSource.shape.counts.safeParse(view.counts);
+  if (!counts.success) view.coverage = view.activeCoverage = view.historyCoverage = "partial";
+  const known = unavailableCollaboration(owner).teamwork.counts;
+  for (const key of Object.keys(known) as (keyof typeof known)[]) known[key] = view.counts[key] ?? 0;
+  const { history, ...base } = view;
+  const active = rows(view.rows, "activeCoverage");
+  const past = history && rows(history, "historyCoverage");
+  return { ...base, coverage: view.coverage, activeCoverage: view.activeCoverage,
+    historyCoverage: view.historyCoverage, counts: known, rows: active, history: past };
+}
+
 async function delegation(value: unknown, subject: Subject, agents: Paseo["agents"]): Promise<Collaboration["delegation"]> {
   const view = delegationSource.parse(value);
   if (view.owner !== subject.thread || view.serverId !== subject.serverId || !view.controller && view.rows.length)
@@ -21,12 +41,12 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
   const rows: DelegationActivityRow[] = [];
   const counts = emptyDelegationCounts();
   const seen = new Set<string>();
-  const candidates: { candidate: DelegationActivityRow; agentId: string; workspaceId: string; control: string }[] = [];
+  const candidates: { candidate: DelegationActivityRow; agentId: string; workspaceId: string; control: string; executionTurnId?: string }[] = [];
   let coverage = view.coverage;
   for (const raw of view.rows) {
     const parsed = delegationSourceRow.safeParse(raw);
     if (!parsed.success) { coverage = "partial"; continue; }
-    const { childId, binding, control, serverId, reconciling, ...row } = parsed.data;
+    const { childId, binding, control, serverId, reconciling, executionTurnId, ...row } = parsed.data;
     const rowKey = JSON.stringify([childId, binding, row.attempt]);
     if (seen.has(rowKey)) { coverage = "partial"; continue; }
     seen.add(rowKey);
@@ -35,7 +55,7 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
     rows.push({ ...row, agentId: null, workspaceId: null, childId, binding, stage, conversation: null });
     if (serverId !== subject.serverId || !row.agentId || !row.workspaceId || !row.attempt || row.archived) continue;
     const candidate = rows[rows.length - 1];
-    candidates.push({ candidate, agentId: row.agentId, workspaceId: row.workspaceId, control });
+    candidates.push({ candidate, agentId: row.agentId, workspaceId: row.workspaceId, control, executionTurnId });
   }
   async function authorize() {
     for (let check = candidates.shift(); check; check = candidates.shift()) {
@@ -49,6 +69,13 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
             observed.labels["trellis.child"] !== candidate.childId ||
             observed.labels["trellis.attempt"] !== candidate.attempt) continue;
         candidate.archived = Boolean(observed.archivedAt);
+        const turn = observed.activeTurn;
+        if (candidate.stage === "running" && observed.status === "running" && !candidate.archived &&
+            check.executionTurnId && turn?.turnId === check.executionTurnId && turn.startedAt) {
+          const startedAt = Date.parse(turn.startedAt);
+          const now = Date.now();
+          if (startedAt > 0 && startedAt <= now) candidate.execution = { startedAt, elapsedMs: now - startedAt };
+        }
         if (observed.status === "closed" && (candidate.stage === "running" || candidate.stage === "preparing" || candidate.stage === "pending")) {
           counts[candidate.stage]--;
           candidate.stage = "reconciling";
@@ -89,14 +116,12 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
       const readDelegation = () => run(["task", "delegation", "--thread", initial.thread, "--server-id", initial.serverId, "--activity"],
         initial.root, 4_000);
       const [delegated, team] = await Promise.allSettled([
-        !readDelegated ? undefined : readDelegation().then(value => delegation(value, initial, paseo.agents)),
+        !readDelegated ? undefined : readDelegation().then(async value => ({
+          source: delegationSource.parse(value), projection: await delegation(value, initial, paseo.agents),
+        })),
         !readTeam ? undefined : run(["teamwork", "activity", "--owner-session", initial.thread, "--view-version", "2",
           ...(historyPage === undefined ? [] : ["--history-page", String(historyPage)]),
-          ...(historyBatch === undefined ? [] : ["--history-batch", historyBatch])], initial.root, 4_000).then(value => {
-          const { version: _version, owner, ...projected } = teamworkSource.parse(value);
-          if (owner !== initial.thread) throw new Error("Teamwork ownership differs");
-          return projected;
-        }),
+          ...(historyBatch === undefined ? [] : ["--history-batch", historyBatch])], initial.root, 4_000).then(value => teamwork(value, initial)),
       ]);
       if (signal.aborted) return unavailableCollaboration(initial.thread);
       const result = unavailableCollaboration(initial.thread);
@@ -104,19 +129,18 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
       if (signal.aborted || final === undefined) return result;
       if (binding(final) !== binding(initial)) return unavailableCollaboration(null);
       if (delegated.status === "fulfilled" && delegated.value) {
+        const { source, projection } = delegated.value;
         // Recheck the controller even if its rows grant no conversation action.
         const verified = await readDelegation().then(value => delegationSource.parse(value)).catch(() => null);
         if (verified?.owner === initial.thread && verified.serverId === initial.serverId &&
-            verified.controller === delegated.value.controller) {
-          const rows = verified.rows.flatMap(raw => {
-            const parsed = delegationSourceRow.safeParse(raw);
-            return parsed.success ? [parsed.data] : [];
-          });
-          const stillBound = delegated.value.rows.every(row => !row.conversation || rows.some(latest =>
-            latest.childId === row.childId && latest.binding === row.binding && latest.attempt === row.attempt &&
-            latest.agentId === row.conversation?.agentId && latest.workspaceId === row.conversation.workspaceId &&
-            latest.serverId === initial.serverId && !latest.archived));
-          if (stillBound) result.delegation = delegated.value;
+            verified.controller === projection.controller) {
+          if (verified.coverage === source.coverage && verified.more === source.more &&
+              JSON.stringify(verified.rows) === JSON.stringify(source.rows)) result.delegation = projection;
+          else {
+            result.delegation.controller = verified.controller;
+            result.delegation.coverage = "partial";
+            result.delegation.controllerVerified = true;
+          }
         } else if (verified?.owner === initial.thread && verified.serverId === initial.serverId) {
           result.delegation.controller = verified.controller;
           result.delegation.controllerVerified = true;
