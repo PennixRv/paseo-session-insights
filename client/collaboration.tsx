@@ -1,5 +1,5 @@
 import {
-  openExternalUrl, useComposers, useHosts, useWorkspaceLayout, type PluginClientContext, type PluginHostProps,
+  openExternalUrl, useComposers, useHosts, type PluginClientContext, type PluginHostProps,
 } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -64,7 +64,7 @@ export function installCollaboration(
   const canRestoreActivity = typeof useComposers === "function" && typeof client.composers === "function";
   let activityReturn: { entry: SessionBinding; destination: Target; position: ActivityPosition; entered: boolean } | undefined;
 
-  function useReading(props: Props, kind: Kind, visible = true) {
+  function useReading(props: Props, kind: Kind) {
     const entry = useSyncExternalStore(subscribe, () => getEntry(props.agentId));
     const observer = entry?.runtimeId && entry.serverId === props.host.id && entry.workspaceId === props.workspaceId
       ? sessions.get(props.agentId)?.entry === entry ? sessions.get(props.agentId)?.reads[kind] : undefined
@@ -72,7 +72,7 @@ export function installCollaboration(
     const status = useHosts().find(host => host.serverId === props.host.id)?.status;
     const online = status === "online" || status === undefined;
     const current = useSyncExternalStore(observer?.subscribe ?? quiet, observer?.get ?? unset);
-    useEffect(() => visible && online && observer ? observer.attach() : undefined, [observer, online, visible]);
+    useEffect(() => online && observer ? observer.attach() : undefined, [observer, online]);
     return { observer, current, entry, online };
   }
 
@@ -111,6 +111,7 @@ export function installCollaboration(
     const [historyPage, setHistoryPage] = useState<{ number: number; thread: string; rows: TeamworkActivityRow[];
       more: boolean; coverage: "complete" | "partial" | "unavailable" }>();
     const [readingHistory, setReadingHistory] = useState(false);
+    const historyRequest = useRef(0);
     const [opening, setOpening] = useState<string>();
     const list = useRef<ScrollViewHandle>(null);
     const listOffset = useRef(0);
@@ -144,6 +145,8 @@ export function installCollaboration(
       setFailure(undefined);
       setHistoryBatch(undefined);
       setHistoryPage(undefined);
+      historyRequest.current++;
+      setReadingHistory(false);
       setOpening(undefined);
       listOffset.current = 0;
     }, [observer, props.historyPage, props.position]);
@@ -218,11 +221,12 @@ export function installCollaboration(
       if (number < 1 || readingHistory || !online || !entry?.runtimeId) return;
       if (number === 1 && !batch) { setHistoryPage(undefined); return; }
       setReadingHistory(true);
+      const request = ++historyRequest.current;
       try {
         const result = await client.rpc(collaborationRpc, {
           agentId: props.agentId, workspaceId: props.workspaceId, kind: "teamwork", historyPage: number, historyBatch: batch,
         });
-        if (!liveness.current || getEntry(props.agentId) !== entry) return;
+        if (!liveness.current || historyRequest.current !== request || getEntry(props.agentId) !== entry) return;
         if (result.thread !== entry.runtimeId || !result.teamwork.history ||
             batch && result.teamwork.history.some(row => tBatch(row) !== batch)) {
           setMessage("暂时无法读取这一页历史。");
@@ -233,9 +237,9 @@ export function installCollaboration(
           more: result.teamwork.historyMore === true, coverage: result.teamwork.historyCoverage ?? "unavailable" });
         list.current?.scrollTo({ y: 0, animated: false });
       } catch {
-        if (liveness.current) setMessage("暂时无法读取这一页历史。");
+        if (liveness.current && historyRequest.current === request) setMessage("暂时无法读取这一页历史。");
       } finally {
-        if (liveness.current) setReadingHistory(false);
+        if (liveness.current && historyRequest.current === request) setReadingHistory(false);
       }
     }
 
@@ -243,8 +247,21 @@ export function installCollaboration(
     const page = historyPage?.thread === entry?.runtimeId ? historyPage : undefined;
     const tRows = (history ? page?.rows ?? (historyBatch ? [] : team?.history ?? team?.rows) : team?.rows) ?? [];
     const historyAction = historyLabel(kind, current?.value, history);
+    const switchList = historyAction && <TrackButton label={historyAction} testID="activity-switch"
+      highlight={colors.surface2} onPress={() => {
+        historyRequest.current++;
+        setReadingHistory(false);
+        setMessage("");
+        setHistoryPage(undefined);
+        setHistoryBatch(undefined);
+        setHistory(!history);
+        list.current?.scrollTo({ y: 0, animated: false });
+      }} style={rowStyle}>
+      <Icon name={history ? "ArrowLeft" : "History"} size={14} color={colors.foregroundMuted} />
+      <Text style={titleStyle}>{historyAction}</Text>
+    </TrackButton>;
     const dVisible = dRows.filter(row => history ? dDone(row) : !dDone(row));
-    const tVisible = teamworkPanelRows(tRows, history).filter(row => !historyBatch || tBatch(row) === historyBatch);
+    const tVisible = teamworkPanelRows(tRows, history).filter(row => !history || !historyBatch || tBatch(row) === historyBatch);
     const tTitles = teamworkDisplayTitles(tVisible);
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
     const coverage = history && kind === "teamwork" ?
@@ -270,12 +287,15 @@ export function installCollaboration(
       flexDirection: grid.narrow ? "column" as const : "row" as const };
     const reserveAction = dVisible.some(row => row.conversation && delegation?.controller && liveVerified);
 
-    return <View onLayout={grid.onLayout} style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0 }}>
+    return <View onLayout={grid.onLayout} style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0, minHeight: 0, flexShrink: 1 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
         {action("返回列表", back, "ArrowLeft")}
         <ClippedText accessibilityRole="header" style={{ ...titleStyle, flex: 1, minWidth: 0 }}>
           {selected?.title ?? "协作者会话"}
         </ClippedText>
+      </View>}
+      {!selection && history && <View style={{ flexShrink: 0, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
+        {switchList}
       </View>}
       <ScrollView ref={list} style={selection ? { display: "none" } : { flexShrink: 1 }}
         onContentSizeChange={props.position && ((_width, height) => {
@@ -369,11 +389,7 @@ export function installCollaboration(
           </View>;
         })}
         {omitted && <Text style={statusTextStyle}>只显示前 128 条记录，仍有其他记录未显示。</Text>}
-        {historyAction && <TrackButton label={historyAction}
-          highlight={colors.surface2} onPress={() => { setHistoryPage(undefined); setHistoryBatch(undefined); setHistory(!history); }} style={rowStyle}>
-          <Icon name={history ? "List" : "History"} size={14} color={colors.foregroundMuted} />
-          <Text style={statusTextStyle}>{historyAction}</Text>
-        </TrackButton>}
+        {!history && switchList}
         {kind === "teamwork" && history && (page || !historyBatch && team?.historyMore) &&
           <View style={[rowStyle, { justifyContent: "space-between" }]}>
             {page && page.number > 1 && !readingHistory && action("上一页", () => { void showHistoryPage(page.number - 1); })}
@@ -420,16 +436,12 @@ export function installCollaboration(
       title: panelNames[kind],
       Component: props => {
         const returnPosition = useRef<ActivityPosition | undefined>(undefined);
-        const visible = useWorkspaceLayout(props.workspaceId, state => {
-          const tabs = state.tabs.filter(tab => tab.panelId === "paseo/agent" && tab.params.agentId === props.agentId);
-          return !tabs.length || tabs.some(tab => props.layout.compact ? state.focusedTabId === tab.id :
-            state.panes.some(pane => pane.kind === "main" && pane.activeTabId === tab.id));
-        });
-        const { observer, current, online, entry } = useReading(props, kind, visible);
+        // Paseo mounts this contribution for visible agent tabs, including compact overlays.
+        const { observer, current, online, entry } = useReading(props, kind);
         const toast = useToast();
         useEffect(() => {
           const view = current?.value?.teamwork;
-          if (kind !== "teamwork" || !observer || !visible || !online || current?.stale ||
+          if (kind !== "teamwork" || !observer || !online || current?.stale ||
               !view || view.historyCoverage !== "complete") return;
           const rows = view.history ?? view.rows;
           const previous = seenFailures.get(observer);
@@ -447,19 +459,16 @@ export function installCollaboration(
             const batch = added.every(row => tBatch(row) === tBatch(added[0])) ? tBatch(added[0]) : undefined;
             if (notifyPanel) notifyPanel({ text, batch }); else toast.error(text);
           }
-        }, [current, kind, observer, online, toast, visible]);
+        }, [current, kind, observer, online, toast]);
         const { colors } = props.theme;
-        const fallback = current?.stale || activityCoverage(kind, current?.value) !== "complete"
-          ? current?.lastVerified : undefined;
-        const presentation = collaborationPill(kind, fallback ?? current?.value,
-          Boolean(current?.stale || fallback), online);
-        if (!visible || !entry?.runtimeId) return null;
+        const presentation = collaborationPill(kind, current?.value, Boolean(current?.stale), online, current?.hadActivity);
+        if (!entry?.runtimeId) return null;
         const { parts, uncertain } = presentation ?? { parts: [], uncertain: false };
         const fresh = online && !uncertain;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
           uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
         return <Capsule item={props} testID={`${kind}-pill`} label={label} hidden={!presentation}
-          panelTitle={panelNames[kind]} panelWidth={340}
+          panelTitle={panelNames[kind]} panelWidth={420}
           restore={canRestoreActivity && kind === "delegation" ? open =>
             <RestoreActivity entry={entry} open={position => {
               if (!presentation) {

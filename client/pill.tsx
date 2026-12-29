@@ -168,7 +168,7 @@ function AnchoredSurface({ anchor, theme, onClose, testID, children, panelWidth,
           borderWidth: 1, borderRadius: 14, shadowColor: "#000", shadowOpacity: .18, shadowRadius: 14,
           shadowOffset: { width: 0, height: 5 }, elevation: 5 }}>
         <View style={{ flexShrink: 1, minHeight: 0, borderRadius: 13, overflow: "hidden" }}>
-          {!!panelTitle && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12, paddingRight: 4 }}>
+          {!!panelTitle && <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12, paddingRight: 4 }}>
             <ClippedText accessibilityRole="header" style={{ flex: 1, minWidth: 0,
               fontSize: theme.fontSize?.base ?? 14, fontWeight: "600", color: theme.colors.foreground }}>{panelTitle}</ClippedText>
             <Pressable onPress={onClose} testID={`${testID}-close`} accessibilityRole="button" accessibilityLabel="关闭面板"

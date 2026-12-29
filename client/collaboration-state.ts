@@ -1,5 +1,5 @@
 import { unavailableCollaboration, type Collaboration } from "../shared/collaboration.ts";
-import { activityCoverage } from "./collaboration-presentation.ts";
+import { activityCoverage, collaborationPill } from "./collaboration-presentation.ts";
 
 const cacheKey = Symbol.for("paseo-session-insights/collaboration-activity/v2");
 const app = globalThis as typeof globalThis & { [cacheKey]?: Map<string, Collaboration> };
@@ -7,9 +7,10 @@ const recentActivity = app[cacheKey] ??= new Map<string, Collaboration>();
 
 export function observeCollaboration(thread: string, load: () => Promise<Collaboration>, interval = 5000,
   binding?: string, kind?: "delegation" | "teamwork") {
-  type Reading = { value?: Collaboration; lastVerified?: Collaboration; stale: boolean; refreshing?: true };
+  type Reading = { value?: Collaboration; lastVerified?: Collaboration; stale: boolean; refreshing?: true; hadActivity?: boolean };
   const remembered = binding === undefined ? undefined : recentActivity.get(binding);
   let reading: Reading = remembered ? { lastVerified: remembered, stale: true, refreshing: true } : { stale: false };
+  if (kind && remembered) reading.hadActivity = !!collaborationPill(kind, remembered, false, true);
   let pending: Promise<Reading> | undefined;
   let resumePending = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -20,6 +21,10 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
   const listeners = new Set<() => void>();
 
   function set(value: Reading) {
+    if (kind) {
+      const current = value.value;
+      value.hadActivity = !!collaborationPill(kind, current, false, true, value.hadActivity ?? reading.hadActivity);
+    }
     reading = value;
     for (const listener of listeners) listener();
   }
@@ -37,7 +42,7 @@ export function observeCollaboration(thread: string, load: () => Promise<Collabo
       if (!value || disposed || generation !== expected) return { stale: true };
       if (value.thread !== thread) {
         if (binding !== undefined) recentActivity.delete(binding);
-        set({ value: unavailableCollaboration(thread), stale: true });
+        set({ value: unavailableCollaboration(thread), stale: true, hadActivity: false });
       } else {
         let lastVerified = reading.lastVerified;
         if (kind === "delegation" &&

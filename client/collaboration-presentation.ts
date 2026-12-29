@@ -116,7 +116,7 @@ export function teamworkPanelRows(rows: readonly TeamworkActivityRow[], history:
 }
 
 export function historyLabel(kind: CollaborationKind, value: Collaboration | undefined, history: boolean) {
-  if (history) return "查看未结活动";
+  if (history) return "查看进行中";
   if (!value) return undefined;
   const view = value[kind];
   const count = kind === "teamwork"
@@ -157,14 +157,14 @@ export function lastVerifiedActivity(kind: CollaborationKind, value?: Collaborat
   return { at, text: parts.map(part => `${part.label} ${part.count}`).join(" · ") || "没有未结活动" };
 }
 
-export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean, _refreshing = false) {
-  const view = value?.[kind];
-  if (!view) return null;
+export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean, hadActivity = false) {
   const parts = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
   const uncertain = activityCoverage(kind, value) !== "complete" || stale || !online;
-  if (!parts.length || kind === "teamwork" && parts.every(part => part.mark === "idle")) return null;
+  if (!parts.length || kind === "teamwork" && parts.every(part => part.mark === "idle")) {
+    if (!uncertain || !hadActivity) return null;
+  }
   return { parts: uncertain ? [] : parts, uncertain };
 }
 

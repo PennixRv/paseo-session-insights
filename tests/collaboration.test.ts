@@ -63,6 +63,8 @@ test("history uses verified totals, not the length of the first page", () => {
   value.teamwork.historyMore = value.delegation.more = true;
   assert.equal(historyLabel("teamwork", value, false), "查看已结束（131）");
   assert.equal(historyLabel("delegation", value, false), "查看已结束");
+  assert.equal(historyLabel("teamwork", value, true), "查看进行中");
+  assert.equal(historyLabel("delegation", undefined, true), "查看进行中");
   value.teamwork.coverage = "partial";
   assert.equal(historyLabel("teamwork", value, false), "查看已结束");
 });
@@ -176,8 +178,7 @@ test("both rails stay quiet across zero, interrupted polls and reconnects, and o
     const observer = observeCollaboration(start.thread, async () => replies.shift()!, 2000, `idle-regression-${kind}`, kind);
     const rail = () => {
       const reading = observer.get();
-      const fallback = reading.stale || activityCoverage(kind, reading.value) !== "complete" ? reading.lastVerified : undefined;
-      return collaborationPill(kind, fallback ?? reading.value, Boolean(reading.stale || fallback), true);
+      return collaborationPill(kind, reading.value, reading.stale, true, reading.hadActivity);
     };
     const detach = observer.attach();
     try {
@@ -203,6 +204,38 @@ test("both rails stay quiet across zero, interrupted polls and reconnects, and o
       assert.equal(rail(), null);
       await observer.refresh();
       assert.equal(rail()?.parts[0].count, 1);
+    } finally {
+      detach();
+      observer.dispose();
+    }
+  }
+});
+
+test("partial activity after a verified zero stays visible without counts until a complete zero", async () => {
+  for (const kind of ["teamwork", "delegation"] as const) {
+    const zero = unavailableCollaboration(start.thread);
+    zero[kind].coverage = zero.teamwork.activeCoverage = "complete";
+    const partial = structuredClone(zero);
+    partial[kind].coverage = partial.teamwork.activeCoverage = "partial";
+    partial[kind].counts.running = 3;
+    const missing = unavailableCollaboration(start.thread);
+    const active = structuredClone(zero);
+    active[kind].counts.running = 3;
+    const replies = [zero, partial, missing, active, { ...active, thread: "other" }, active, zero];
+    const observer = observeCollaboration(start.thread, async () => replies.shift()!, 5000, `partial-start-${kind}`, kind);
+    const detach = observer.attach();
+    const read = async () => {
+      const reading = await observer.refresh();
+      return collaborationPill(kind, reading.value, reading.stale, true, reading.hadActivity);
+    };
+    try {
+      assert.equal(await read(), null);
+      assert.deepEqual(await read(), { parts: [], uncertain: true });
+      assert.deepEqual(await read(), { parts: [], uncertain: true });
+      assert.equal((await read())?.parts[0].count, 3);
+      assert.equal(await read(), null);
+      assert.equal((await read())?.parts[0].count, 3);
+      assert.equal(await read(), null);
     } finally {
       detach();
       observer.dispose();
