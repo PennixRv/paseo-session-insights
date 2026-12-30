@@ -170,11 +170,15 @@ test("Teamwork filters the owner, de-duplicates workers and preserves partial co
         throw new Error("transient");
       }
       assert.ok(args.includes("--all-projects"));
-      const same = { name: "root", project: "p", ownerSessionId: "owner" };
+      assert.ok(args.includes("--strict"));
+      const same = { name: "root", project: "p", ownerSessionId: "owner",
+        createdAt: "2026-12-30T01:00:00Z" };
       return [same, same, { ...same, project: "other-project" },
         { name: "other", project: "p", ownerSessionId: "other" }];
     }
     assert.equal(args[2], "root");
+    assert.equal(args[args.indexOf("--owner-session") + 1], "owner");
+    assert.equal(args[args.indexOf("--expected-created-at") + 1], "2026-12-30T01:00:00Z");
     assert.ok(args.includes("--project-key"));
     if (args.includes("other-project")) return [{ workerId: "a", lifecycle: "starting" }];
     const done = { workerId: "d", lifecycle: "done", updatedAt: new Date(now - 29_000).toISOString() };
@@ -189,6 +193,25 @@ test("Teamwork filters the owner, de-duplicates workers and preserves partial co
   assert.deepEqual(data.working, { state: "partial", value: 2, source: "teamwork", observedAt: now });
   assert.equal(calls.filter(args => args[1] === "workers").length, 2);
   assert.equal((await readTeamwork("/fixture", "owner", async () => [], () => now)).idle?.state, "ready");
+});
+
+test("legacy Teamwork telemetry never certifies failed discovery or a replaced channel as an empty scope", async () => {
+  for (const failure of ["discovery", "workers", "creation"] as const) {
+    const data = await readTeamwork("/fixture", "owner", async args => {
+      if (args[1] === "list") {
+        assert.ok(args.includes("--strict"));
+        if (args[3] === "global") return [];
+        if (failure === "discovery") throw new Error("incomplete discovery");
+        return [{ name: "root", project: "p", ownerSessionId: "owner",
+          ...(failure !== "creation" ? { createdAt: "2026-12-31T00:00:00Z" } : {}) }];
+      }
+      throw new Error("owner or creation record changed");
+    });
+    assert.equal(data.working?.state, "error", failure);
+  }
+  const empty = await readTeamwork("/fixture", "owner", async () => []);
+  assert.equal(empty.working?.state, "ready");
+  assert.equal(empty.working && "value" in empty.working && empty.working.value, 0);
 });
 
 test("Codex advances bounded history through long appends and rechecks a replaced log", async () => {

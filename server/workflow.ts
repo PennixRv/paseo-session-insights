@@ -17,7 +17,7 @@ const currentTask = z.object({
   error: z.unknown().optional(),
 });
 const channel = z.object({ name: z.string().regex(/^[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,127}$/),
-  project: z.string().min(1).max(512).optional(), ownerSessionId: z.string() });
+  project: z.string().min(1).max(512).optional(), ownerSessionId: z.string(), createdAt: z.string().min(1) });
 const worker = z.object({ workerId: z.string().min(1), lifecycle: z.string(), activity: z.string().optional(), updatedAt: z.string().optional() });
 const tasks = detailGroups[2].ids;
 const members = ["working", "idle", "error", "ended"] as const;
@@ -109,7 +109,7 @@ export async function readTeamwork(cwd: string | null, threadId: string | null, 
   const remaining = () => Math.max(1, deadline - clock());
   const scopes = ["project", "global"] as const;
   const responses = await Promise.allSettled(scopes.map(async scope =>
-    list(await run(["teamwork", "list", "--scope", scope, "--all", "--owner-session", threadId, "--json",
+    list(await run(["teamwork", "list", "--scope", scope, "--all", "--strict", "--owner-session", threadId, "--json",
       ...(scope === "project" ? ["--all-projects"] : [])], cwd, remaining())),
   ));
   if (responses.every(r => r.status === "rejected")) return unavailable(members, "error");
@@ -123,14 +123,15 @@ export async function readTeamwork(cwd: string | null, threadId: string | null, 
     for (const raw of result.value) {
       const entry = channel.safeParse(raw);
       if (!entry.success || (scope === "project" && !entry.data.project)) { partial = true; continue; }
-      const { project, name, ownerSessionId } = entry.data;
+      const { project, name, ownerSessionId, createdAt } = entry.data;
       if (ownerSessionId !== threadId) { partial = true; continue; }
       const id = JSON.stringify([scope, project, name]);
       if (channels.has(id)) continue;
       if (channels.size === 8 || clock() >= deadline) { partial = true; break; }
       channels.add(id);
       try {
-        const args = ["teamwork", "workers", name, "--include-terminal", "--scope", scope, "--json"];
+        const args = ["teamwork", "workers", name, "--include-terminal", "--scope", scope,
+          "--owner-session", threadId, "--expected-created-at", createdAt, "--json"];
         if (scope === "project" && project) args.push("--project-key", project);
         const workers = list(await run(args, cwd, remaining()));
         const observedAt = clock();
