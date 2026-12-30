@@ -8,6 +8,7 @@ type Retained = {
   task?: SessionSnapshot["activeTaskDirectory"];
   fixture?: boolean;
 };
+export type SessionDisplay = SessionSnapshot & { activeTaskDirectoryStale?: true };
 const sessionKey = Symbol.for("paseo-session-insights/session-cache/v5");
 const app = globalThis as typeof globalThis & { [sessionKey]?: Map<string, Retained> };
 const recentSessions = app[sessionKey] ??= new Map();
@@ -17,33 +18,44 @@ const transient = (state: Metric["state"]) =>
 const keepPrevious = (state: Metric["state"], sameSession: boolean) =>
   transient(state) || (sameSession && state === "no-records");
 
-function withPrevious(snapshot: SessionSnapshot, previous: Retained, sameSession = false): SessionSnapshot {
+function withPrevious(snapshot: SessionDisplay, previous: Retained, sameSession = false,
+  transition?: Retained): SessionDisplay {
   const metrics = { ...snapshot.metrics };
+  let retainedFixture = false;
   for (const id of sessionMetricIds) {
     if (id === "ttft" || id === "tps") continue;
-    const prior = previous.metrics[id];
-    if (keepPrevious(metrics[id].state, sameSession) && prior)
+    const own = previous.metrics[id];
+    const prior = own ?? (transient(metrics[id].state) ? transition?.metrics[id] : undefined);
+    if (keepPrevious(metrics[id].state, sameSession) && prior) {
       metrics[id] = { ...prior, state: "stale" };
+      retainedFixture ||= (own ? previous.fixture : transition?.fixture) === true;
+    }
   }
   const pair = ["ttft", "tps"] as const;
   const requestId = metrics.ttft.requestId;
   const complete = requestId !== undefined && metrics.tps.requestId === requestId &&
     pair.every(id => "value" in metrics[id]);
-  const mayRetain = pair.every(id => keepPrevious(metrics[id].state, sameSession) ||
+  const ownPair = pair.every(id => previous.metrics[id]);
+  const priorPair = ownPair ? previous : transition;
+  const mayRetain = pair.every(id => keepPrevious(metrics[id].state, sameSession && ownPair) ||
     "value" in metrics[id]);
-  if (!complete && mayRetain && pair.every(id => previous.metrics[id])) {
-    for (const id of pair) metrics[id] = { ...previous.metrics[id]!, state: "stale" };
+  if (!complete && mayRetain && priorPair?.metrics.ttft && priorPair.metrics.tps) {
+    metrics.ttft = { ...priorPair.metrics.ttft, state: "stale" };
+    metrics.tps = { ...priorPair.metrics.tps, state: "stale" };
+    retainedFixture ||= priorPair?.fixture === true;
   } else if (!complete) {
     for (const id of pair) if ("value" in metrics[id]) metrics[id] = { state: "no-records", source: metrics[id].source };
   }
-  return { ...snapshot, metrics,
-    fixture: snapshot.fixture || previous.fixture === true,
-    ...(snapshot.activeTaskDirectory === undefined && previous.task !== undefined && { activeTaskDirectory: previous.task }) };
+  const task = previous.task !== undefined ? previous.task : transition?.task;
+  return { ...snapshot, metrics, fixture: snapshot.fixture || retainedFixture,
+    ...(snapshot.activeTaskDirectory === undefined && task !== undefined &&
+      { activeTaskDirectory: task, activeTaskDirectoryStale: true as const }) };
 }
 
 export function createSession(read: () => Promise<SessionSnapshot>, clock = Date.now, binding?: string) {
   const remembered = binding === undefined ? undefined : recentSessions.get(binding);
   let trusted: Retained = { ...remembered, metrics: { ...remembered?.metrics } };
+  let transition: Retained | undefined;
   let current = withPrevious(sessionSnapshot(emptySnapshot("loading")), trusted);
   const listeners = new Set<() => void>();
   let readers = 0;
@@ -56,12 +68,13 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   let connected = true;
   let failures = 0;
   let running = false;
+  let linked = true;
   let settleAt: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let status = { running, reading: false, connected };
+  let status = { running, reading: false, connected, linked };
 
   function notify() {
-    status = { running, reading: !!inFlight, connected };
+    status = { running, reading: !!inFlight, connected, linked };
     for (const listener of listeners) listener();
   }
 
@@ -79,6 +92,9 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   }
 
   function publish(snapshot: SessionSnapshot) {
+    if (sessionMetricIds.every(id => snapshot.metrics[id].state === "unlinked" || snapshot.metrics[id].state === "forbidden"))
+      linked = false;
+    else if (sessionMetricIds.some(id => "value" in snapshot.metrics[id] || snapshot.metrics[id].state === "no-records")) linked = true;
     const sameSession = Boolean(trusted.fixture) === snapshot.fixture;
     for (const id of sessionMetricIds) {
       if (id === "ttft" || id === "tps") continue;
@@ -99,7 +115,7 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
     if (snapshot.activeTaskDirectory !== undefined) trusted.task = snapshot.activeTaskDirectory;
     if (snapshot.fixture || Object.values(snapshot.metrics).some(reading => "value" in reading)) trusted.fixture = snapshot.fixture;
     if (!Object.keys(trusted.metrics).length && trusted.task === undefined) delete trusted.fixture;
-    current = withPrevious(snapshot, trusted, sameSession);
+    current = withPrevious(snapshot, trusted, sameSession, transition);
     if (binding !== undefined) {
       recentSessions.delete(binding);
       if (Object.keys(trusted.metrics).length || trusted.task !== undefined)
@@ -178,7 +194,10 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       if (running === active) return;
       running = active;
       settleAt = !active ? clock() + settleDelay : undefined;
-      if (active && visible()) void refresh(true);
+      if (active && visible()) {
+        if (inFlight) resumeAfterRead = true;
+        else void refresh(true);
+      }
       schedule();
       notify();
     },
@@ -196,7 +215,7 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       else {
         generation++;
         resumeAfterRead = false;
-        current = withPrevious(sessionSnapshot(emptySnapshot("error")), trusted);
+        current = withPrevious(sessionSnapshot(emptySnapshot("error")), trusted, false, transition);
       }
       schedule();
       notify();
@@ -216,16 +235,25 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       };
     },
     invalidate(nextBinding?: string) {
+      const previous: Retained = {
+        metrics: {}, task: current.activeTaskDirectory, fixture: current.fixture,
+      };
+      for (const id of sessionMetricIds) {
+        const metric = current.metrics[id];
+        if ("value" in metric) previous.metrics[id] = metric;
+      }
       if (binding !== nextBinding || nextBinding === undefined) inFlight = undefined;
-      if (binding !== undefined) recentSessions.delete(binding);
       generation += 1;
+      resumeAfterRead = false;
       nextReadAt = 0;
       failures = 0;
       settleAt = undefined;
-      current = sessionSnapshot(emptySnapshot("loading"));
       binding = nextBinding;
-      if (binding !== undefined) recentSessions.delete(binding);
-      trusted = { metrics: {} };
+      const remembered = binding === undefined ? undefined : recentSessions.get(binding);
+      trusted = { ...remembered, metrics: { ...remembered?.metrics } };
+      transition = remembered ? undefined : previous;
+      linked = true;
+      current = withPrevious(sessionSnapshot(emptySnapshot("loading")), trusted, false, transition);
       if (visible()) resume();
       schedule();
       notify();

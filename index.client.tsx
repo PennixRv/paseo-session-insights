@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 import { AccountMetrics, useAccount } from "./client/account.tsx";
 import { accountCache } from "./client/account-state.ts";
-import { copyFocusedSessionId, findFocusedAgent, sameTarget, type SessionBinding } from "./client/focus.ts";
+import { copyFocusedSessionId, findFocusedAgent, sameTarget, sessionBindingKey, type SessionBinding } from "./client/focus.ts";
 import { installCollaboration } from "./client/collaboration.tsx";
 import { installInsightsPill } from "./client/mobile.tsx";
 import { createSession, type InsightSession } from "./client/session.ts";
@@ -21,7 +21,10 @@ export default function contribute(client: PluginClientContext) {
   const entries = new Map<string, SessionBinding & { session: InsightSession }>();
   let directoryReady = false;
   const getEntry = (id: string) => entries.get(id);
-  const getActionableEntry = (id: string) => directoryReady ? entries.get(id) : undefined;
+  const getActionableEntry = (id: string) => {
+    const entry = directoryReady ? entries.get(id) : undefined;
+    return entry?.session.status().linked && entry.session.status().connected ? entry : undefined;
+  };
   function focusedEntry(serverId: string) {
     const id = findFocusedAgent(client.composers, entries.keys());
     const entry = id === null ? undefined : getEntry(id);
@@ -76,7 +79,10 @@ export default function contribute(client: PluginClientContext) {
     const sessionPanel = showSession ? <SidebarMetrics {...props} title={hasSession ? workspaceName : null}
       session={hasSession ? entry.session : undefined} narrow={narrow} visible={sessionVisible}
       copySessionId={hasSession && props.layout.platform === "web" && entry.runtimeId && eligible && !offline ? () => {
-        void copyFocusedSessionId(entry, () => directoryReady ? focusedEntry(props.host.id) : undefined, copyText).then(result => {
+        void copyFocusedSessionId(entry, () => {
+          const focused = focusedEntry(props.host.id);
+          return focused && getActionableEntry(focused.agentId) === focused ? focused : undefined;
+        }, copyText).then(result => {
           if (result === "copied") toast.show("已复制会话 ID");
           else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");
         });
@@ -141,7 +147,7 @@ export default function contribute(client: PluginClientContext) {
   };
   const upsert = (agent: {
     id: string; provider: string; status: string; workspaceId?: string | null;
-    archivedAt?: string | null; runtimeInfo?: { sessionId?: string | null } | null;
+    cwd?: string | null; archivedAt?: string | null; runtimeInfo?: { sessionId?: string | null } | null;
   }) => {
     if (lifetime.signal.aborted) return;
     if (agent.provider !== "codex" || !agent.workspaceId || agent.archivedAt) {
@@ -158,12 +164,14 @@ export default function contribute(client: PluginClientContext) {
       remove(agent.id);
       return;
     }
-    const binding = runtimeId ? JSON.stringify([serverId, agent.workspaceId, agent.id, runtimeId]) : undefined;
+    const target = { workspaceId: agent.workspaceId, agentId: agent.id };
+    const root = agent.cwd ?? null;
+    const binding = runtimeId ? sessionBindingKey({ ...target, serverId, runtimeId, root }) : undefined;
     const running = agent.status === "running";
     const existing = entries.get(agent.id);
     if (existing && sameTarget(existing, serverId, { agentId: agent.id, workspaceId: agent.workspaceId })) {
-      if (existing.runtimeId !== runtimeId) {
-        const bindingEntry = { ...existing, runtimeId };
+      if (existing.runtimeId !== runtimeId || existing.root !== root) {
+        const bindingEntry = { ...existing, runtimeId, root };
         entries.set(agent.id, bindingEntry);
         existing.session.invalidate(binding);
       }
@@ -174,12 +182,11 @@ export default function contribute(client: PluginClientContext) {
       return;
     }
     remove(agent.id);
-    const target = { workspaceId: agent.workspaceId, agentId: agent.id };
     const session = createSession(() => client.rpc(sessionInsightsRpc, {
       ...target, expectedThreadId: entries.get(agent.id)?.runtimeId ?? null,
     }), Date.now, binding);
     session.setRunning(running);
-    const entry = { ...target, serverId, session, runtimeId };
+    const entry = { ...target, serverId, session, runtimeId, root };
     entries.set(agent.id, entry);
     pill?.add?.(target);
     if (agent.status !== "closed") collaboration.set(entry);

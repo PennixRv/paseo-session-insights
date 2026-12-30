@@ -5,23 +5,24 @@ export type Subject = Target & {
   threadId: string | null;
   workspaceRoot: string | null;
 };
-type ReadSources = (subject: Subject, includeTeamwork: boolean) => Promise<Snapshot>;
+type ReadSources = (subject: Subject, includeTeamwork: boolean, signal: AbortSignal) => Promise<Snapshot>;
 type ResolveSubject = (target: Target) => Promise<Subject | null>;
+// Bound the whole read to the native session RPC cutoff, not one deadline per stage.
+const readDeadlineMs = 60_000;
 
 function key(subject: Subject): string {
   return JSON.stringify([subject.serverId, subject.workspaceId, subject.agentId, subject.threadId, subject.workspaceRoot]);
 }
 
 export function createSnapshotHandler(readSources: ReadSources) {
-  const scopes = new WeakMap<object, {
-    resolving: Map<string, Promise<Subject | null>>;
-    active: Map<string, Promise<Snapshot>>;
-  }>();
+  const scopes = new WeakMap<object, Map<string, Promise<Snapshot>>>();
+  const controllers = new Set<AbortController>();
   let activeCount = 0;
   let stopped = false;
   return {
     stop() {
       stopped = true;
+      for (const controller of controllers) controller.abort();
     },
     async read(target: Target, resolve: ResolveSubject, scope: object = resolve, includeTeamwork = true,
       expectedThreadId?: string | null): Promise<Snapshot> {
@@ -29,36 +30,39 @@ export function createSnapshotHandler(readSources: ReadSources) {
       try {
         let state = scopes.get(scope);
         if (!state) {
-          state = { resolving: new Map(), active: new Map() };
+          state = new Map();
           scopes.set(scope, state);
         }
-        const { resolving, active } = state;
-        const targetId = JSON.stringify([target.workspaceId, target.agentId]);
-        let pending = resolving.get(targetId);
-        if (!pending) {
-          pending = resolve(target).finally(() => resolving.delete(targetId));
-          resolving.set(targetId, pending);
-        }
-        const initial = await pending;
-        if (!initial || (expectedThreadId !== undefined && initial.threadId !== expectedThreadId))
-          return emptySnapshot("unlinked");
-        if (stopped) return emptySnapshot("error");
-        const initialBinding = key(initial);
-        const id = `${includeTeamwork}:${initialBinding}`;
-        let promise = active.get(id);
+        const id = `${includeTeamwork}:${JSON.stringify([target.workspaceId, target.agentId])}:${expectedThreadId === undefined ? "unspecified" : JSON.stringify(expectedThreadId)}`;
+        let promise = state.get(id);
         if (!promise) {
           if (activeCount >= 8) return emptySnapshot("rate-limited");
-          promise = readSources(initial, includeTeamwork).then(async value => {
-            const result = snapshotSchema.parse(value);
-            if (stopped) return emptySnapshot("unlinked");
+          const controller = new AbortController();
+          controllers.add(controller);
+          const timer = setTimeout(() => controller.abort(), readDeadlineMs);
+          const aborted = new Promise<never>((_, reject) => {
+            controller.signal.addEventListener("abort", () => reject(Error("snapshot read stopped")), { once: true });
+          });
+          const read = Promise.resolve().then(async () => {
+            if (controller.signal.aborted) return emptySnapshot("error");
+            const initial = await resolve(target);
+            if (!initial || (expectedThreadId !== undefined && initial.threadId !== expectedThreadId))
+              return emptySnapshot("unlinked");
+            if (controller.signal.aborted) return emptySnapshot("error");
+            const initialBinding = key(initial);
+            const result = snapshotSchema.parse(await readSources(initial, includeTeamwork, controller.signal));
+            if (controller.signal.aborted) return emptySnapshot("unlinked");
             const final = await resolve(target);
-            return !stopped && final && initialBinding === key(final) ? result : emptySnapshot("unlinked");
-          }).finally(() => {
-            active.delete(id);
+            return !controller.signal.aborted && final && initialBinding === key(final) ? result : emptySnapshot("unlinked");
+          });
+          promise = Promise.race([read, aborted]).finally(() => {
+            clearTimeout(timer);
+            controllers.delete(controller);
+            state.delete(id);
             activeCount--;
           });
           activeCount++;
-          active.set(id, promise);
+          state.set(id, promise);
         }
         return await promise;
       } catch {

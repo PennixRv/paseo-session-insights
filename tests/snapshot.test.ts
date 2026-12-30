@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { copyFocusedSessionId, findFocusedAgent, sameTarget, type SessionBinding } from "../client/focus.ts";
+import { copyFocusedSessionId, findFocusedAgent, sameTarget, sessionBindingKey, type SessionBinding } from "../client/focus.ts";
 import { createSession } from "../client/session.ts";
 import { pillLabel, pillReadingText } from "../client/pill-label.ts";
 import { fixtureSnapshot } from "../server/fixture.ts";
@@ -32,6 +32,13 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+test("session and collaboration cache bindings include the current physical source root", () => {
+  const binding = { serverId: "server", agentId: "agent", workspaceId: "workspace", runtimeId: "thread", root: "/first" };
+  assert.notEqual(sessionBindingKey(binding), sessionBindingKey({ ...binding, root: "/second" }));
+  assert.notEqual(sessionBindingKey(binding), sessionBindingKey({ ...binding, serverId: "other" }));
+  assert.equal(sessionBindingKey(binding), sessionBindingKey({ ...binding }));
+});
 
 test("one metric can retain the last value while independent readings keep updating", async () => {
   let now = 1_000;
@@ -225,6 +232,28 @@ test("reattaching after a hidden turn schedules one final refresh even within th
   session.dispose();
 });
 
+test("reactivating during an older read preserves one immediate follow-up intent", async () => {
+  const first = deferred<ReturnType<typeof fixtureSnapshot>>();
+  let calls = 0;
+  const session = createSession(() => ++calls === 1 ? first.promise : Promise.resolve(fixtureSnapshot(2)));
+  session.setForeground(true);
+  const detach = session.attach();
+  try {
+    const pending = session.refresh();
+    await Promise.resolve();
+    session.setRunning(true);
+    session.setRunning(false);
+    first.resolve(fixtureSnapshot(1));
+    await pending;
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    assert.equal(calls, 2);
+    assert.equal(session.current().metrics.input.observedAt, 2);
+  } finally {
+    detach();
+    session.dispose();
+  }
+});
+
 test("manual refresh immediately starts one read even just after an automatic refresh", async () => {
   const response = deferred<ReturnType<typeof fixtureSnapshot>>();
   let reads = 0;
@@ -280,11 +309,11 @@ test("the capsule reopens with the last performance sample while the same sessio
     await reopened.refresh();
     assert.equal(reopened.current().metrics.ttft.observedAt, 2);
     reopened.invalidate("different-session");
-    assert.equal(label(), "");
-    assert.equal(reopened.current().activeTaskDirectory, undefined);
+    assert.equal(label(), sample);
+    assert.equal(reopened.current().activeTaskDirectoryStale, true);
     response = Promise.resolve(emptySnapshot("forbidden"));
     reopened.invalidate("continuity-session");
-    assert.equal(label(), "");
+    assert.equal(label(), sample);
     await reopened.refresh();
     assert.equal(label(), "");
   } finally {
@@ -330,7 +359,7 @@ test("an idle session publishes RPC failures and recovers with a fresh reading",
   }
 });
 
-test("transient failures retain same-session values; relinking and identity loss clear them", async () => {
+test("transient failures and relinking retain display values; identity loss rejects values and copy eligibility", async () => {
   let response = fixtureSnapshot(1);
   const late = deferred<typeof response>();
   let readLate = false;
@@ -343,6 +372,7 @@ test("transient failures retain same-session values; relinking and identity loss
       await session.refresh();
       if (state === "unlinked") assert.equal(session.current().metrics.input.state, "unlinked");
       else assert.equal(session.current().metrics.input.state, "stale");
+      assert.equal(session.status().linked, state !== "unlinked");
       response = fixtureSnapshot(2);
       await session.refresh();
       assert.equal(session.current().metrics.input.observedAt, 2);
@@ -352,7 +382,8 @@ test("transient failures retain same-session values; relinking and identity loss
     const previous = session.refresh();
     await Promise.resolve();
     session.invalidate();
-    assert.deepEqual(session.current(), sessionSnapshot(emptySnapshot("loading")));
+    assert.equal(session.current().metrics.input.state, "stale");
+    assert.equal(session.current().activeTaskDirectoryStale, true);
     readLate = false;
     response = emptySnapshot("unlinked");
     await session.refresh();
@@ -365,6 +396,55 @@ test("transient failures retain same-session values; relinking and identity loss
   } finally {
     session.dispose();
   }
+});
+
+test("binding switches prefer target history and never promote another target's display buffer into its cache", async () => {
+  const reading = (value: number, requestId: string) => {
+    const snapshot = fixtureSnapshot(value);
+    snapshot.metrics.input = { state: "ready", value };
+    snapshot.metrics.ttft = { state: "ready", value: value + 1, requestId };
+    snapshot.metrics.tps = { state: "ready", value: value + 2, requestId };
+    snapshot.activeTaskDirectory = requestId;
+    return snapshot;
+  };
+  const b = createSession(async () => reading(222, "target-b"), Date.now, "switch-target-b");
+  await b.refresh();
+  b.dispose();
+  let response = reading(111, "target-a");
+  const session = createSession(async () => response, Date.now, "switch-target-a");
+  const value = (id: "input" | "ttft" | "tps") => {
+    const metric = session.current().metrics[id];
+    assert.ok("value" in metric);
+    return metric.value;
+  };
+  try {
+    await session.refresh();
+    session.invalidate("switch-target-b");
+    assert.equal(value("input"), 222);
+    assert.equal(session.current().metrics.input.state, "stale");
+    assert.equal(session.current().activeTaskDirectory, "target-b");
+    assert.equal(session.current().activeTaskDirectoryStale, true);
+    response = emptySnapshot("error");
+    await session.refresh();
+    session.invalidate("switch-target-c");
+    await session.refresh();
+    assert.equal(value("input"), 222);
+    const otherSurface = createSession(async () => response, Date.now, "switch-target-c");
+    assert.equal(otherSurface.current().metrics.input.state, "loading");
+    otherSurface.dispose();
+    response = reading(333, "target-c");
+    response.metrics.tps = { state: "loading" };
+    await session.refresh();
+    assert.equal(value("ttft"), 223);
+    assert.equal(value("tps"), 224);
+    response.metrics.tps = { state: "ready", value: 335, requestId: "target-c" };
+    await session.refresh();
+    assert.equal(value("ttft"), 334);
+    assert.equal(value("tps"), 335);
+    assert.equal(session.current().activeTaskDirectoryStale, undefined);
+    session.invalidate("switch-target-a");
+    assert.equal(value("input"), 111);
+  } finally { session.dispose(true); }
 });
 
 test("idle recovery stops after three retries and reconnecting requests a new reading", async ({ mock }) => {
@@ -541,6 +621,53 @@ test("daemon saturation is explicit and recovers after active reads finish", asy
   } finally {
     handler.stop();
   }
+});
+
+test("unresolved identity reads share the eight-slot deadline and cannot publish after timeout", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const delayed = deferred<Subject | null>();
+  let reads = 0;
+  const handler = createSnapshotHandler(async () => { reads++; return fixtureSnapshot(2); });
+  const scope = {};
+  const calls = Array.from({ length: 8 }, (_, i) =>
+    handler.read({ workspaceId: "workspace", agentId: String(i) }, () => delayed.promise, scope));
+  const ninth = await handler.read({ workspaceId: "workspace", agentId: "ninth" }, () => delayed.promise, scope);
+  assert.equal(ninth.metrics.input.state, "rate-limited");
+  mock.timers.tick(60_000);
+  const timedOut = await Promise.all(calls);
+  assert.ok(timedOut.every(value => value.metrics.input.state === "error"));
+  delayed.resolve({ workspaceId: "workspace", agentId: "old", serverId: "host", threadId: "old", workspaceRoot: "/old" });
+  await Promise.resolve();
+  assert.equal(reads, 0);
+  const target = { workspaceId: "workspace", agentId: "ninth" };
+  const current = await handler.read(target, async () => ({
+    ...target, serverId: "host", threadId: "current", workspaceRoot: "/current",
+  }), scope);
+  assert.equal(current.metrics.input.observedAt, 2);
+  handler.stop();
+});
+
+test("the read deadline aborts supported source work and releases coalescing for the next request", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const delayed = deferred<ReturnType<typeof fixtureSnapshot>>();
+  let signal: AbortSignal | undefined;
+  let calls = 0;
+  const handler = createSnapshotHandler(async (_subject, _legacy, requestSignal) => {
+    signal = requestSignal;
+    return ++calls === 1 ? delayed.promise : fixtureSnapshot(2);
+  });
+  const target = { workspaceId: "workspace", agentId: "agent" };
+  const resolve = async () => ({ ...target, serverId: "host", threadId: "thread", workspaceRoot: "/project" });
+  const pending = handler.read(target, resolve);
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+  mock.timers.tick(60_000);
+  assert.equal((await pending).metrics.input.state, "error");
+  assert.equal(signal?.aborted, true);
+  const next = handler.read(target, resolve);
+  delayed.resolve(fixtureSnapshot(1));
+  assert.equal((await next).metrics.input.observedAt, 2);
+  assert.equal(calls, 2);
+  handler.stop();
 });
 
 test("a cleaned-up client does not dispatch an already queued refresh", async () => {

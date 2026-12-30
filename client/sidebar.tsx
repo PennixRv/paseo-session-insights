@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Pressable, View, useWindowDimensions } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
 import { detailGroups, emptySnapshot, labels, sessionSnapshot, type SessionMetricId } from "../shared/metrics.ts";
-import type { InsightSession } from "./session.ts";
+import type { InsightSession, SessionDisplay } from "./session.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricFontSize, metricRows, metricSection } from "./metric-grid.tsx";
 
 const shortLabels = {
@@ -12,7 +12,7 @@ const shortLabels = {
   ttft: "首字耗时", tps: "输出速率", planning: "计划", inProgress: "进行", completed: "完成", cancelled: "取消",
 } satisfies Record<SessionMetricId, string>;
 
-const initialSnapshot = sessionSnapshot(emptySnapshot("loading"));
+const initialSnapshot: SessionDisplay = sessionSnapshot(emptySnapshot("loading"));
 const getInitialSnapshot = () => initialSnapshot;
 const subscribeToInitial = () => () => {};
 
@@ -85,8 +85,11 @@ export function SidebarMetrics({
       <MetricDivider theme={theme} testID="insights-workflow-divider" />
       <View testID="insights-workflow-section" style={{ gap: metricRows }}>
         {[
-          { label: "当前任务", value: snapshot.activeTaskDirectory, id: "insights-current-task",
-            description: snapshot.activeTaskDirectory ?? "暂无当前任务", numeric: false },
+          { label: snapshot.activeTaskDirectoryStale ? "上次任务" : "当前任务",
+            value: snapshot.activeTaskDirectory, id: "insights-current-task",
+            description: snapshot.activeTaskDirectoryStale
+              ? `上次已核任务：${snapshot.activeTaskDirectory ?? "无"}，当前未核实`
+              : snapshot.activeTaskDirectory ?? "暂无当前任务", numeric: false },
           { label: "任务进度", value: countText, id: "insights-task-counts", numeric: true,
             description: taskCounts.map(({ label, value, state }) => [label, value, state].filter(Boolean).join(" ")).join("，") },
         ].map(({ label, value, id, description, numeric }) => (

@@ -7,7 +7,7 @@ import { AccessibilityInfo, AppState, findNodeHandle, Pressable, Text, useWindow
 import { collaborationRpc, type DelegationActivityRow, type TeamworkActivityRow } from "../shared/collaboration.ts";
 import { activityCoverage, collaborationPill, delegationRowKey as dKey, delegationStages, executionText, historyLabel, lastVerifiedActivity, newTeamworkFailures, selectedDelegationRow, teamworkDisplayTitles, teamworkPanelRows, teamworkRowText, teamworkStages, type CollaborationKind as Kind } from "./collaboration-presentation.ts";
 import { observeCollaboration } from "./collaboration-state.ts";
-import type { SessionBinding } from "./focus.ts";
+import { sessionBindingKey, type SessionBinding } from "./focus.ts";
 import type { Target } from "../shared/metrics.ts";
 import { pillIconSize, pillLabelStyle } from "./pill-style.tsx";
 import { collaborationIcons } from "./status-glyphs.ts";
@@ -514,7 +514,7 @@ export function installCollaboration(
       remove(entry.agentId);
       if (!entry.runtimeId) return;
       const target = { agentId: entry.agentId, workspaceId: entry.workspaceId };
-      const binding = JSON.stringify([entry.serverId, entry.workspaceId, entry.agentId, entry.runtimeId]);
+      const binding = sessionBindingKey(entry);
       const read = (kind: Kind) => observeCollaboration(entry.runtimeId!, () => client.rpc(collaborationRpc, { ...target, kind }),
         undefined, `${binding}:${kind}`, kind);
       const reads = { delegation: read("delegation"), teamwork: read("teamwork") };

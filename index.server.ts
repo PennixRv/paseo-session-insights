@@ -70,25 +70,27 @@ export default function contribute(server: PluginServerContext) {
     progress.set(root, { expires: now + 60_000, read });
     return read;
   }
-  const handler = createSnapshotHandler(async (subject, includeTeamwork) => {
+  const handler = createSnapshotHandler(async (subject, includeTeamwork, requestSignal) => {
     if (fixture) return fixtureSnapshot(Date.now());
+    const signal = AbortSignal.any([lifetime.signal, requestSignal]);
+    const runForRead: typeof run = (args, cwd, timeout) => runTrellis(args, cwd, timeout, signal);
     const snapshot = emptySnapshot("unsupported");
     if (!subject.threadId) {
       for (const id of ["input", "output", "cachedInput", "cache", "compactions", "cost", "ttft", "tps", "working", "idle", "error", "ended"] as const) {
         snapshot.metrics[id] = { state: "waiting" };
       }
     }
-    const gateway = readCchp(subject.threadId, lifetime.signal);
-    const local = await readLocal(lifetime.signal);
+    const gateway = readCchp(subject.threadId, signal);
+    const local = await readLocal(signal);
     const codexHome = process.env.PASEO_SESSION_INSIGHTS_CODEX_HOME ?? local?.codexHome;
     const readWorkflow = workflow === undefined ? Boolean(local) : workflow === "1";
     const [activeTask, ...results] = await Promise.all([
       !includeTeamwork && readWorkflow && subject.workspaceRoot && subject.threadId
-        ? readCurrentTask(subject.workspaceRoot, subject.threadId, lifetime.signal) : undefined,
-      codexHome && readCodex(codexHome, subject.threadId, lifetime.signal),
+        ? readCurrentTask(subject.workspaceRoot, subject.threadId, signal) : undefined,
+      codexHome && readCodex(codexHome, subject.threadId, signal),
       gateway,
       readWorkflow && subject.workspaceRoot && projectProgress(subject.workspaceRoot),
-      includeTeamwork && readWorkflow && subject.workspaceRoot && readTeamwork(subject.workspaceRoot, subject.threadId, run),
+      includeTeamwork && readWorkflow && subject.workspaceRoot && readTeamwork(subject.workspaceRoot, subject.threadId, runForRead),
     ]);
     if (activeTask) Object.assign(snapshot, activeTask);
     for (const projection of results) if (projection) Object.assign(snapshot.metrics, projection);

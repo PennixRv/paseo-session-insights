@@ -1,7 +1,11 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import type { Target } from "../shared/metrics.ts";
 
-export type SessionBinding = Target & { serverId: string; runtimeId: string | null };
+export type SessionBinding = Target & { serverId: string; runtimeId: string | null; root?: string | null };
+
+export function sessionBindingKey(binding: SessionBinding): string {
+  return JSON.stringify([binding.serverId, binding.workspaceId, binding.agentId, binding.runtimeId, binding.root ?? null]);
+}
 
 export function sameTarget(binding: SessionBinding, serverId: string, target: Target): boolean {
   return binding.serverId === serverId && binding.agentId === target.agentId && binding.workspaceId === target.workspaceId;
