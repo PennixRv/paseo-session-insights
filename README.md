@@ -47,7 +47,7 @@ Sub2API 账号区需要支持 `--source sub2api` 的 Pennix Lifecycle。在 `pen
 
 先确认网关完整保留当前周期的记录，且 Viewer Key 未启用按密钥隔离。然后在支持 `--source copilot` 的 Pennix Lifecycle 中启用 Copilot 取数，填写 Viewer HTTPS 源地址，并通过 `pennix secrets edit` 将现有 Viewer Key 填入 `[copilot]` 的 `viewer_key`。不要填 GitHub 上游 Token 或管理员密钥。若周期无法对齐或历史未能完整读取，四项用量不会显示为零。未配置 Copilot 时不显示该区块。
 
-Codex 本地适配以 `threads` 索引和活动 JSONL 会话为基线。压缩历史分批读取，读取进度保存在 daemon 内存中。长日志在首次打开或 daemon 重启后可能需要多次刷新才能核对完整。Teamwork 按当前 Codex 会话的精确 owner 查询当前物理项目（含同目录的历史别名）及全局频道，Trellis 任务计数仍以当前工作区为准。
+Codex 本地适配以 `threads` 索引和活动 JSONL 会话为基线。压缩历史每次最多扫描 64 MiB，读取进度保存在 daemon 内存中，仅在文件大小和修改／变更时间均未改变时续读；增长不能证明旧前缀没有改写，因此文件变化后重新核对。长日志在首次打开或 daemon 重启后可能需要多次刷新；持续变化的长日志须等到同一文件版本能完整核对，未核对期间不把历史值认证为新读数。发布前再次核对索引、归档状态及路径所指文件。Teamwork 按当前 Codex 会话的精确 owner 查询当前物理项目（含同目录的历史别名）及全局频道，Trellis 任务计数仍以当前工作区为准。
 
 「Paseo 协作」和「Trellis 小队」各有一个活动胶囊。读到活动后，断线或覆盖不完整时保留入口及上次完整核对的计数，以历史图标标明旧值，不播放活动动画；没有旧计数时只保留入口。打开面板可查看同一绑定最近核对的时间和读数。完整确认没有未结事项后，胶囊收起；两类记录仍可从当前会话的命令中心打开。进行中列表末尾的「查看已结束」打开历史，历史列表顶部的「查看进行中」返回当前活动并清除历史筛选和分页。点击绑定已核实的 Paseo 协作者可打开原生会话，不会停止或归档 Agent；Trellis 队员条目只提供已核实的 Codex 会话 ID。Trellis 小队的完整活动与历史覆盖需要 Trellis `0.7.2-beta.61` 或兼容更新版及同版本 Paseo adapter，旧版只提供未完整核对的状态。
 

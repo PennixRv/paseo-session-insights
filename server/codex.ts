@@ -45,63 +45,39 @@ function isInside(root: string, candidate: string): boolean {
   return Boolean(path) && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 }
 
-/** Extracts a primitive field from a top-level payload without decoding nested compaction text. */
-function compactWindow(line: string): number | undefined {
-  const start = line.indexOf('"type":"compacted","payload":{');
-  if (start === -1) return undefined;
-  let depth = 0;
-  const payload = line.slice(start + '"type":"compacted","payload":'.length);
-  for (let i = 0; i < payload.length; i++) {
-    const char = payload[i];
-    const key = '"window_number":';
-    if (char === '"' && depth === 1 && payload.startsWith(key, i)) {
-      const start = i + key.length;
-      const literal = /^\s*(\d+)(?=\s*[,}])/.exec(payload.slice(start, start + 32));
-      return literal ? Number(literal[1]) : undefined;
-    }
-    if (char === '"') {
-      for (++i; i < payload.length; i++) {
-        if (payload[i] === "\\") i++;
-        else if (payload[i] === '"') break;
-      }
-    } else if (char === "{" || char === "[") depth++;
-    else if (char === "}" || char === "]") {
-      depth--;
-      if (depth === 0) break;
-    }
-  }
-  return undefined;
-}
-
 function scanRecords(bytes: Buffer, cursor: number, state: Scan): number {
   for (let end; (end = bytes.indexOf(10, cursor)) !== -1; cursor = end + 1) {
     const buffer = bytes.subarray(cursor, end);
     const prefix = buffer.subarray(0, 256).toString("utf8");
     const recordPrefix = rolloutPrefix.exec(prefix)?.groups;
-    if (!recordPrefix) { state.compactionUnknown = state.usageUnknown = true; state.usage = undefined; continue; }
-    const { kind, time } = recordPrefix;
-    if (kind === "compacted") {
-      const window = compactWindow(buffer.toString("utf8"));
-      if (window === undefined || !Number.isSafeInteger(window) || window < 1) state.compactionUnknown = true;
-      else if (state.compactionWindow !== undefined &&
-        (window < state.compactionWindow || window > state.compactionWindow + 1)) state.compactionUnknown = true;
-      else {
-        state.compactionWindow = window;
-        state.compactionAt = timestamp(time);
-      }
-      continue;
-    }
-    if (kind !== "event_msg") continue;
-    if (prefix.includes('"payload":{"type":"thread_rolled_back"')) {
-      state.compactionUnknown = true;
-      state.usageUnknown = true;
+    if (recordPrefix && recordPrefix.kind !== "compacted" && recordPrefix.kind !== "event_msg") continue;
+    if (buffer.length > metadataBudget) {
+      state.compactionUnknown = state.usageUnknown = true;
       state.usage = undefined;
       continue;
     }
-    if (!prefix.includes('"payload":{"type":"token_count"')) continue;
-    if (buffer.length > metadataBudget) { state.usageUnknown = true; state.usage = undefined; continue; }
     try {
       const record = JSON.parse(buffer.toString("utf8"));
+      if (!record || typeof record.type !== "string") throw new Error("unknown rollout record");
+      if (record.type === "compacted") {
+        const window = record.payload?.window_number;
+        if (!Number.isSafeInteger(window) || window < 1) state.compactionUnknown = true;
+        else if (state.compactionWindow !== undefined &&
+          (window < state.compactionWindow || window > state.compactionWindow + 1)) state.compactionUnknown = true;
+        else {
+          state.compactionWindow = window;
+          state.compactionAt = timestamp(record.timestamp);
+        }
+        continue;
+      }
+      if (record.type !== "event_msg") continue;
+      if (typeof record.payload?.type !== "string") throw new Error("unknown rollout event");
+      if (record.payload.type === "thread_rolled_back") {
+        state.compactionUnknown = state.usageUnknown = true;
+        state.usage = undefined;
+        continue;
+      }
+      if (record.payload.type !== "token_count") continue;
       const total = record.payload?.info?.total_token_usage;
       if (total && typeof total === "object") {
         state.usage = {
@@ -115,7 +91,10 @@ function scanRecords(bytes: Buffer, cursor: number, state: Scan): number {
         state.usage = undefined;
         state.usageUnknown = true;
       }
-    } catch { state.usageUnknown = true; state.usage = undefined; }
+    } catch {
+      state.compactionUnknown = state.usageUnknown = true;
+      state.usage = undefined;
+    }
   }
   return cursor;
 }
@@ -134,11 +113,13 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
     const index = await realpath(join(home, "state_5.sqlite"));
     if (!isInside(home, index)) return unavailable("forbidden");
     const { DatabaseSync } = await import("node:sqlite");
-    const db = new DatabaseSync(index, { readOnly: true, timeout: 150 });
-    let indexedPath: unknown;
-    try {
-      indexedPath = db.prepare("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0").get(threadId)?.rollout_path;
-    } finally { db.close(); }
+    function lookupRollout(): unknown {
+      const db = new DatabaseSync(index, { readOnly: true, timeout: 150 });
+      try {
+        return db.prepare("SELECT rollout_path FROM threads WHERE id = ? AND archived = 0").get(threadId)?.rollout_path;
+      } finally { db.close(); }
+    }
+    const indexedPath = lookupRollout();
     if (typeof indexedPath !== "string" || !isAbsolute(indexedPath)) return unavailable("unlinked");
     const sessions = await realpath(join(home, "sessions"));
     const recording = await realpath(indexedPath);
@@ -157,8 +138,8 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
       const id = meta?.groups?.kind === "session_meta" ? sessionIdentity.exec(first.slice(meta[0].length)) : null;
       if (id?.[1] !== threadId || (id[2] !== undefined && id[2] !== threadId)) return unavailable("unlinked");
 
-      const key = JSON.stringify([home, threadId, recording]);
-      const fileId = `${stats.dev}:${stats.ino}:${stats.birthtimeMs}:${digest(header.subarray(0, newline))}`;
+      const key = JSON.stringify([home, threadId]);
+      const fileId = `${recording}:${stats.dev}:${stats.ino}:${stats.birthtimeMs}:${digest(header.subarray(0, newline))}`;
       async function readAt(offset: number, length: number) {
         const bytes = Buffer.alloc(length);
         const { bytesRead } = await file.read(bytes, 0, length, offset);
@@ -170,9 +151,9 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
         return bytes && digest(bytes);
       }
       const previous = checkpoints.get(key);
-      const resume = previous && previous.fileId === fileId && previous.size <= stats.size &&
-        previous.modified <= stats.mtimeMs &&
-        (previous.size !== stats.size || (previous.modified === stats.mtimeMs && previous.changed === stats.ctimeMs)) &&
+      // File growth alone cannot prove that the already scanned prefix was not rewritten.
+      const resume = previous && previous.fileId === fileId && previous.size === stats.size &&
+        previous.modified === stats.mtimeMs && previous.changed === stats.ctimeMs &&
         previous.boundary === await boundaryAt(previous.offset);
       const state = resume ? { ...previous.state } : {};
       let verifiedOffset = resume ? previous.offset : newline + 1;
@@ -199,13 +180,10 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
           const prefix = bytes.subarray(0, 256).toString("utf8");
           const kind = rolloutPrefix.exec(prefix)?.groups?.kind;
           // A large unrelated item can be skipped; oversized metadata cannot establish completeness.
-          if (!kind || kind === "compacted" || prefix.includes('"payload":{"type":"thread_rolled_back"')) {
+          if (!kind || kind === "compacted" || kind === "event_msg") {
             state.compactionUnknown = true;
             state.usageUnknown = true;
             state.usage = undefined;
-          } else if (kind === "event_msg" && prefix.includes('"payload":{"type":"token_count"')) {
-            state.usage = undefined;
-            state.usageUnknown = true;
           }
           state.skippingLine = true;
           consumed = length;
@@ -232,8 +210,8 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
       if (signal.aborted) return unavailable("error");
       if (current.dev !== stats.dev || current.ino !== stats.ino || current.birthtimeMs !== stats.birthtimeMs ||
         current.size !== last.size || current.mtimeMs !== last.mtimeMs || current.ctimeMs !== last.ctimeMs ||
-        !boundary || last.size < stats.size ||
-        (last.size === stats.size && (last.mtimeMs !== stats.mtimeMs || last.ctimeMs !== stats.ctimeMs))) {
+        !boundary || last.size !== stats.size || last.mtimeMs !== stats.mtimeMs || last.ctimeMs !== stats.ctimeMs ||
+        lookupRollout() !== indexedPath) {
         return unavailable("waiting");
       }
       if (checkpoints.get(key) !== previous) return unavailable("waiting");

@@ -284,6 +284,98 @@ test("Codex rejects replaced open files and out-of-order checkpoint publications
   }
 });
 
+test("Codex rechecks rewritten prefixes and a changed thread index before publishing", async ({ mock }) => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-codex-version-"));
+  try {
+    await mkdir(join(home, "sessions"));
+    const path = join(home, "sessions", "thread.jsonl");
+    const other = join(home, "sessions", "other.jsonl");
+    const event = (type: string, payload: object) =>
+      JSON.stringify({ timestamp: "2026-12-30T01:00:00Z", type, payload }) + "\n";
+    const header = event("session_meta", { id: "version-thread" });
+    const contents = (value: number, window: number) => header +
+      event("compacted", { window_number: window }) +
+      event("event_msg", { type: "token_count", info: {
+        total_token_usage: { input_tokens: value, output_tokens: 30, cached_input_tokens: 20 },
+      } }) + event("response_item", { text: "x".repeat(1024) });
+    const db = new DatabaseSync(join(home, "state_5.sqlite"));
+    try {
+      db.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, archived INT)");
+      db.prepare("INSERT INTO threads VALUES (?, ?, 0)").run("version-thread", path);
+      await writeFile(path, contents(100, 1));
+      await writeFile(other, contents(300, 3));
+      const read = () => readCodex(home, "version-thread", new AbortController().signal);
+      const value = (metric: Awaited<ReturnType<typeof read>>["input"]) =>
+        metric && "value" in metric ? metric.value : metric?.state;
+      assert.equal(value((await read()).input), 100);
+      // Same inode, header and old boundary; only an earlier record and appended suffix differ.
+      await writeFile(path, contents(200, 2) + event("response_item", { text: "append" }));
+      const rewritten = await read();
+      assert.equal(value(rewritten.input), 200);
+      assert.equal(value(rewritten.compactions), 2);
+      const probe = await open(path);
+      const prototype = Object.getPrototypeOf(probe);
+      const original = prototype.stat;
+      await probe.close();
+      let calls = 0;
+      mock.method(prototype, "stat", async function (this: typeof probe, ...args: unknown[]) {
+        if (++calls === 2) db.prepare("UPDATE threads SET rollout_path = ?").run(other);
+        return original.apply(this, args);
+      });
+      assert.equal((await read()).input?.state, "waiting");
+      mock.restoreAll();
+      assert.equal(value((await read()).input), 300);
+      calls = 0;
+      mock.method(prototype, "stat", async function (this: typeof probe, ...args: unknown[]) {
+        if (++calls === 2) db.exec("UPDATE threads SET archived = 1");
+        return original.apply(this, args);
+      });
+      assert.equal((await read()).input?.state, "waiting");
+      mock.restoreAll();
+      assert.equal((await read()).input?.state, "unlinked");
+    } finally { db.close(); }
+  } finally {
+    mock.restoreAll();
+    await rm(home, { recursive: true });
+  }
+});
+
+test("Codex reads structured metadata independent of field order and never certifies malformed events as zero", async () => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-codex-structure-"));
+  try {
+    await mkdir(join(home, "sessions"));
+    const path = join(home, "sessions", "thread.jsonl");
+    const time = "2026-12-30T01:00:00Z";
+    const header = JSON.stringify({ timestamp: time, type: "session_meta", payload: { id: "structure-thread" } }) + "\n";
+    const db = new DatabaseSync(join(home, "state_5.sqlite"));
+    try {
+      db.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, archived INT)");
+      db.prepare("INSERT INTO threads VALUES (?, ?, 0)").run("structure-thread", path);
+    } finally { db.close(); }
+    const read = () => readCodex(home, "structure-thread", new AbortController().signal);
+    const usage = JSON.stringify({ payload: { info: { total_token_usage: {
+      input_tokens: 200, output_tokens: 30, cached_input_tokens: 20,
+    } }, type: "token_count" }, type: "event_msg", timestamp: time }, null, 0)
+      .replaceAll(":", ": ") + "\n";
+    await writeFile(path, header + usage);
+    const structured = await read();
+    assert.equal(structured.input && "value" in structured.input && structured.input.value, 200);
+    await appendFile(path, `{"timestamp":"${time}","type":"event_msg","payload":{"type": "thread_rolled_back"}}\n`);
+    assert.equal((await read()).compactions?.state, "error");
+    await writeFile(path, header + `{"timestamp":"${time}","type":"compacted","payload":{"window_number":1,\n`);
+    assert.equal((await read()).compactions?.state, "error");
+    await writeFile(path, header + JSON.stringify({
+      timestamp: time, type: "event_msg", payload: { type: "other", nested: { type: "thread_rolled_back" } },
+    }) + "\n");
+    const unrelated = await read();
+    assert.equal(unrelated.compactions && "value" in unrelated.compactions && unrelated.compactions.value, 0);
+    await appendFile(path, JSON.stringify({ timestamp: time, type: "event_msg", payload: {
+      padding: "x".repeat(33 * 1024), type: "thread_rolled_back",
+    } }) + "\n");
+    assert.equal((await read()).compactions?.state, "error");
+  } finally { await rm(home, { recursive: true }); }
+});
+
 test("Codex continues a log larger than its read budget without calling a sample-free tail an empty thread", async () => {
   const home = await mkdtemp(join(tmpdir(), "paseo-codex-budget-"));
   try {
