@@ -8,7 +8,7 @@ import type { Target } from "../shared/metrics.ts";
 type Paseo = PluginHandlerContext["paseo"];
 type Subject = { root: string; serverId: string; thread: string };
 type Resolve = (paseo: Paseo, target: Target) => Promise<Subject | null>;
-type Run = (args: string[], cwd: string, timeout: number) => Promise<unknown>;
+type Run = (args: string[], cwd: string, timeout: number, signal?: AbortSignal) => Promise<unknown>;
 
 function binding(subject: Subject | null) {
   return subject && JSON.stringify([subject.root, subject.serverId, subject.thread]);
@@ -34,7 +34,8 @@ function teamwork(value: unknown, subject: Subject): Collaboration["teamwork"] {
     historyCoverage: view.historyCoverage, counts: known, rows: active, history: past };
 }
 
-async function delegation(value: unknown, subject: Subject, agents: Paseo["agents"]): Promise<Collaboration["delegation"]> {
+async function delegation(value: unknown, subject: Subject, agents: Paseo["agents"],
+  signal?: AbortSignal): Promise<Collaboration["delegation"]> {
   const view = delegationSource.parse(value);
   if (view.owner !== subject.thread || view.serverId !== subject.serverId || !view.controller && view.rows.length)
     throw new Error("Delegation ownership differs");
@@ -70,6 +71,7 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
   }
   async function authorize() {
     for (let check = candidates.shift(); check; check = candidates.shift()) {
+      if (signal?.aborted) throw Error("collaboration read stopped");
       const { candidate, agentId, workspaceId, control } = check;
       const executionUnverified = () => {
         if (candidate.stage === "running") changeStage(candidate, "blocked");
@@ -127,23 +129,30 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
     if (signal.aborted) return unavailableCollaboration(null);
     const readDelegated = kind !== "teamwork" && delegationReaders < 4;
     const readTeam = kind !== "delegation" && teamworkReaders < 4;
+    if (!readDelegated && !readTeam) throw Error("collaboration read capacity reached");
     if (readDelegated) delegationReaders++;
     if (readTeam) teamworkReaders++;
-    const pending = (async () => {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, 60_000);
+    const aborted = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener("abort", () => reject(Error("collaboration read stopped")), { once: true });
+    });
+    const read = (async () => {
       const initial = await resolve(paseo, target);
-      if (!initial || signal.aborted) return unavailableCollaboration(null);
-      if (!readDelegated && !readTeam) return unavailableCollaboration(initial.thread);
+      if (!initial || controller.signal.aborted) return unavailableCollaboration(null);
       const readDelegation = () => run(["task", "delegation", "--thread", initial.thread, "--server-id", initial.serverId, "--activity"],
-        initial.root, 4_000);
+        initial.root, 4_000, controller.signal);
       const [delegated, team] = await Promise.allSettled([
         !readDelegated ? undefined : readDelegation().then(async value => ({
-          source: delegationSource.parse(value), projection: await delegation(value, initial, paseo.agents),
+          source: delegationSource.parse(value), projection: await delegation(value, initial, paseo.agents, controller.signal),
         })),
         !readTeam ? undefined : run(["teamwork", "activity", "--owner-session", initial.thread, "--view-version", "2",
           ...(historyPage === undefined ? [] : ["--history-page", String(historyPage)]),
-          ...(historyBatch === undefined ? [] : ["--history-batch", historyBatch])], initial.root, 4_000).then(value => teamwork(value, initial)),
+          ...(historyBatch === undefined ? [] : ["--history-batch", historyBatch])], initial.root, 4_000, controller.signal).then(value => teamwork(value, initial)),
       ]);
-      if (signal.aborted) return unavailableCollaboration(initial.thread);
+      if (controller.signal.aborted) return unavailableCollaboration(initial.thread);
       const result = unavailableCollaboration(initial.thread);
       if (delegated.status === "fulfilled" && delegated.value) {
         const { source, projection } = delegated.value;
@@ -153,7 +162,7 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
             verified.controller === projection.controller) {
           if (verified.coverage === source.coverage && verified.more === source.more &&
               JSON.stringify(verified.rows) === JSON.stringify(source.rows))
-            result.delegation = await delegation(verified, initial, paseo.agents);
+            result.delegation = await delegation(verified, initial, paseo.agents, controller.signal);
           else {
             result.delegation.controller = verified.controller;
             result.delegation.coverage = "partial";
@@ -167,11 +176,15 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
         }
       }
       if (team.status === "fulfilled" && team.value) result.teamwork = team.value;
+      if (controller.signal.aborted) throw Error("collaboration read stopped");
       const final = await resolve(paseo, target).catch(() => undefined);
-      if (signal.aborted || final === undefined) return unavailableCollaboration(initial.thread);
+      if (controller.signal.aborted || final === undefined) return unavailableCollaboration(initial.thread);
       if (binding(final) !== binding(initial)) return unavailableCollaboration(null);
       return collaborationOutput.parse(result);
-    })().finally(() => {
+    })();
+    const pending = Promise.race([read, aborted]).finally(() => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
       if (readDelegated) delegationReaders--;
       if (readTeam) teamworkReaders--;
       if (!fresh) byTarget.delete(key);

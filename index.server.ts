@@ -38,7 +38,8 @@ export default function contribute(server: PluginServerContext) {
     month: { state: "ready", data: { tokens: 236_500_000, requests: 3_245, cache: 93.87 } },
   } : fixture ? { state: "available", binding: fixtureBinding } : readAccount(lifetime.signal, statusOnly));
   const progress = new Map<string, { expires: number; read: ReturnType<typeof readProgress> }>();
-  const run: Parameters<typeof readProgress>[1] = (args, cwd, timeout) => runTrellis(args, cwd, timeout, lifetime.signal);
+  const run = (args: string[], cwd: string, timeout: number, signal = lifetime.signal) =>
+    runTrellis(args, cwd, timeout, AbortSignal.any([lifetime.signal, signal]));
   async function delegateTarget(paseo: PluginHandlerContext["paseo"], target: { agentId: string; workspaceId: string }) {
     const handle = paseo.agents.ref(target.agentId);
     const state = await handle.refresh();

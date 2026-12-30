@@ -108,7 +108,8 @@ export function installCollaboration(
     const [message, setMessage] = useState("");
     const [failure, setFailure] = useState<{ text: string; batch?: string }>();
     const [historyBatch, setHistoryBatch] = useState<string>();
-    const [historyPage, setHistoryPage] = useState<{ number: number; thread: string; rows: TeamworkActivityRow[];
+    const [historyPage, setHistoryPage] = useState<{ number: number; thread: string; binding: SessionBinding;
+      batch?: string; rows: TeamworkActivityRow[];
       more: boolean; coverage: "complete" | "partial" | "unavailable" }>();
     const [readingHistory, setReadingHistory] = useState(false);
     const historyRequest = useRef(0);
@@ -233,18 +234,20 @@ export function installCollaboration(
           return;
         }
         setMessage("");
-        setHistoryPage({ number, thread: result.thread, rows: result.teamwork.history,
+        setHistoryPage({ number, thread: result.thread, binding: entry, batch, rows: result.teamwork.history,
           more: result.teamwork.historyMore === true, coverage: result.teamwork.historyCoverage ?? "unavailable" });
         list.current?.scrollTo({ y: 0, animated: false });
       } catch {
-        if (liveness.current && historyRequest.current === request) setMessage("暂时无法读取这一页历史。");
+        if (liveness.current && historyRequest.current === request && getEntry(props.agentId) === entry)
+          setMessage("暂时无法读取这一页历史。");
       } finally {
         if (liveness.current && historyRequest.current === request) setReadingHistory(false);
       }
     }
 
     const dRows = delegation?.rows ?? [];
-    const page = historyPage?.thread === entry?.runtimeId ? historyPage : undefined;
+    const page = historyPage?.binding === entry && historyPage?.thread === entry?.runtimeId &&
+      historyPage?.batch === historyBatch ? historyPage : undefined;
     const tRows = (history ? page?.rows ?? (historyBatch ? [] : team?.history ?? team?.rows) : team?.rows) ?? [];
     const historyAction = historyLabel(kind, current?.value, history);
     const switchList = historyAction && <TrackButton label={historyAction} testID="activity-switch"
@@ -313,6 +316,7 @@ export function installCollaboration(
             <Text accessibilityLiveRegion="polite" style={[statusTextStyle, { flex: 1 }]}>{failure.text}</Text>
           </View>
           {action("查看失败记录", () => {
+            historyRequest.current++;
             setHistoryPage(undefined); setHistoryBatch(failure.batch); setHistory(true); setFailure(undefined);
             if (failure.batch) void showHistoryPage(1, failure.batch);
           })}

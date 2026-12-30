@@ -258,6 +258,53 @@ function fakePaseo(getAttempt: () => string, status = "idle", activeTurn?: {turn
   } } } as unknown as PluginHandlerContext["paseo"];
 }
 
+test("collaboration identity reads consume capacity and timeout without dispatching late work", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let finish!: (value: typeof start) => void;
+  const delayed = new Promise<typeof start>(done => { finish = done; });
+  let resolutions = 0;
+  let commands = 0;
+  const read = createCollaborationReader(async () => { resolutions++; return delayed; },
+    async () => { commands++; throw Error("must not dispatch"); }, new AbortController().signal);
+  const paseo = fakePaseo(() => attempt);
+  const pending = Array.from({ length: 4 }, (_, i) =>
+    read(paseo, { ...target, agentId: String(i) }, "teamwork"));
+  await assert.rejects(read(paseo, target, "teamwork"), /capacity/);
+  assert.equal(resolutions, 4);
+  const rejected = pending.map(value => assert.rejects(value, /stopped/));
+  mock.timers.tick(60_000);
+  await Promise.all(rejected);
+  finish(start);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(commands, 0);
+  assert.equal((await read(paseo, target, "teamwork")).thread, start.thread);
+  assert.equal(resolutions, 6);
+});
+
+test("collaboration cancellation aborts commands and never resolves a new identity after late verification", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let finish!: (value: typeof delegation) => void;
+  const delayed = new Promise<typeof delegation>(done => { finish = done; });
+  let resolutions = 0;
+  let commands = 0;
+  let commandSignal: AbortSignal | undefined;
+  const read = createCollaborationReader(async () => { resolutions++; return start; },
+    async (_args, _cwd, _timeout, signal) => {
+      commandSignal = signal;
+      return ++commands === 2 ? delayed : delegation;
+    }, new AbortController().signal);
+  const pending = read(fakePaseo(() => attempt), target, "delegation");
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+  assert.equal(commands, 2);
+  const rejected = assert.rejects(pending, /stopped/);
+  mock.timers.tick(60_000);
+  await rejected;
+  assert.equal(commandSignal?.aborted, true);
+  finish(delegation);
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+  assert.equal(resolutions, 1);
+});
+
 test("only the consumed execution turn supplies a delegation clock", async () => {
   const turn = { turnId: "current", startedAt: "2026-12-28T06:35:08Z" };
   const startedAt = Date.parse(turn.startedAt);
