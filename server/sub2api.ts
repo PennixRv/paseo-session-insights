@@ -98,7 +98,8 @@ function parseQuota(payload: unknown, now: number) {
 function parseStats(payload: unknown, days: number, day: string) {
   const { summary, models, history } = statsSchema.parse(payload);
   const firstDay = new Date(Date.parse(`${day}T00:00:00Z`) - (days - 1) * 86400000).toISOString().slice(0, 10);
-  if (history.some(row => row.date < firstDay || row.date > day)) throw new Error("Unexpected statistics window");
+  if (!history.length || new Set(history.map(row => row.date)).size !== history.length ||
+      history.some(row => row.date < firstDay || row.date > day)) throw new Error("Unverified statistics window");
   const { total_tokens: tokens, total_requests: requests } = summary;
   const rows = z.array(model).max(1000).safeParse(models);
   let cache: number | null = null;
@@ -177,12 +178,22 @@ export function createAccountReader(lookup = accountConfig, fetcher = globalThis
     const quota = blank<ReturnType<typeof parseQuota>>();
     const identity = blank<{ expires: string | null; plan?: z.infer<typeof accountPlan> }>();
     let deniedUntil = 0;
+    let denialGeneration = 0;
+    let denied = false;
     let limitedUntil = 0;
     let pending: Promise<AccountSnapshot> | undefined;
     let quotaPending: Promise<Reading<ReturnType<typeof parseQuota>>> | undefined;
+    function deny() {
+      denied = true;
+      denialGeneration++;
+      deniedUntil = clock() + minute;
+      for (const cell of [quota, identity, ...Object.values(usage)]) Object.assign(cell, blank(), { data: undefined });
+    }
     async function refresh(signal: AbortSignal): Promise<AccountSnapshot> {
       const now = clock();
       if (now < deniedUntil) return { state: "forbidden" };
+      const generation = denialGeneration;
+      const recovering = denied;
       const day = shanghai.format(now);
       if (day !== date) {
         date = day;
@@ -194,11 +205,12 @@ export function createAccountReader(lookup = accountConfig, fetcher = globalThis
         if (now >= cell.expires && now >= cell.retry && now >= limitedUntil) {
           try {
             const data = parse(await fetchData(fetcher, config, path, signal, now));
+            if (generation !== denialGeneration) return { state: "error" };
             Object.assign(cell, { data, checked: clock(), retry: 0, state: "ready",
               expires: Math.min(now + minute, expiry ? expiry(data) : Infinity) });
           } catch (error) {
             const fault = error instanceof SourceError ? error : new SourceError("error");
-            if (fault.state === "forbidden") forbidden = true;
+            if (fault.state === "forbidden") { forbidden = true; deny(); }
             if (fault.state === "rate-limited") limitedUntil = Math.max(limitedUntil, now + fault.wait);
             cell.retry = now + fault.wait;
             cell.state = fault.state === "rate-limited" ? "rate-limited" : "error";
@@ -209,15 +221,9 @@ export function createAccountReader(lookup = accountConfig, fetcher = globalThis
         cell.data = undefined;
         return { state: now < limitedUntil ? "rate-limited" : cell.state };
       }
-      quotaPending ??= read(quota, `/api/v1/admin/openai/accounts/${config.accountId}/quota`,
+      const currentQuota = quotaPending ??= read(quota, `/api/v1/admin/openai/accounts/${config.accountId}/quota`,
         raw => parseQuota(raw, clock()), data => data.window ? data.window.resetAt * 1000 : Infinity)
-        .then(result => {
-          if (forbidden) {
-            deniedUntil = clock() + minute;
-            for (const cell of [quota, identity, ...Object.values(usage)]) Object.assign(cell, blank(), { data: undefined });
-          }
-          return result;
-        }).finally(() => { quotaPending = undefined; });
+        .finally(() => { quotaPending = undefined; });
       const [identityReading, today, week, month] = await Promise.all([
         read(identity, root, raw => {
           const item = identitySchema.safeParse(raw);
@@ -229,11 +235,12 @@ export function createAccountReader(lookup = accountConfig, fetcher = globalThis
         read(usage.week, `${root}/stats?days=7`, raw => parseStats(raw, 7, day)),
         read(usage.month, `${root}/stats?days=30`, raw => parseStats(raw, 30, day)),
       ]);
-      if (forbidden) {
-        deniedUntil = clock() + minute;
-        for (const cell of [quota, identity, ...Object.values(usage)]) Object.assign(cell, blank(), { data: undefined });
+      const recoveredQuota = recovering ? await currentQuota : undefined;
+      if (forbidden || generation !== denialGeneration ||
+          recovering && (recoveredQuota?.state !== "ready" || identityReading.state !== "ready")) {
         return { state: "forbidden" };
       }
+      if (recovering) denied = false;
       const data = quota.data;
       const quotaState = data && clock() >= quota.expires ? "stale" : quota.state;
       const window = data?.window && data.window.resetAt * 1000 > clock() ? data.window : null;
@@ -247,7 +254,10 @@ export function createAccountReader(lookup = accountConfig, fetcher = globalThis
         month: rolled ? { state: "error" } : month,
       };
     }
-    return (signal: AbortSignal) => pending ??= refresh(signal).finally(() => { pending = undefined; });
+    return Object.assign(
+      (signal: AbortSignal) => pending ??= refresh(signal).finally(() => { pending = undefined; }),
+      { denied: () => denied },
+    );
   }
   return async (signal: AbortSignal, statusOnly = false): Promise<AccountSnapshot> => {
     pendingLookup ??= lookup(signal).catch(() => "error" as const).finally(() => { pendingLookup = undefined; });
@@ -265,7 +275,7 @@ export function createAccountReader(lookup = accountConfig, fetcher = globalThis
       current = { config, source: bind(config), binding };
     }
     const selected = current;
-    if (statusOnly) return { state: "available", binding: selected.binding };
+    if (statusOnly) return { state: selected.source.denied() ? "forbidden" : "available", binding: selected.binding };
     const result = await selected.source(signal);
     if (current !== selected || signal.aborted) return { state: "error" };
     return result.state === "enabled" || result.state === "forbidden" ? { ...result, binding: selected.binding } : result;

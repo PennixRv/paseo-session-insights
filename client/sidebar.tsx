@@ -1,10 +1,10 @@
 import { useHosts, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Pressable, View, useWindowDimensions } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
 import { detailGroups, emptySnapshot, labels, sessionSnapshot, type SessionMetricId } from "../shared/metrics.ts";
-import type { InsightSession, SessionDisplay } from "./session.ts";
+import { retainSessionDisplay, type InsightSession, type SessionDisplay } from "./session.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricFontSize, metricRows, metricSection } from "./metric-grid.tsx";
 
 const shortLabels = {
@@ -18,6 +18,12 @@ const subscribeToInitial = () => () => {};
 
 export function useSessionMetrics(session: InsightSession | undefined, hostId: string, visible = true) {
   const snapshot = useSyncExternalStore(session?.subscribe ?? subscribeToInitial, session?.current ?? getInitialSnapshot);
+  const frame = useRef<{ session?: InsightSession; input: SessionDisplay; display: SessionDisplay; previous?: SessionDisplay } | undefined>(undefined);
+  if (frame.current?.input !== snapshot || frame.current.session !== session) {
+    const previous = frame.current?.session !== session ? frame.current?.display : frame.current?.previous;
+    frame.current = { session, input: snapshot, previous,
+      display: previous ? retainSessionDisplay(snapshot, previous) : snapshot };
+  }
   const connection = useHosts().find(({ serverId }) => serverId === hostId)?.status;
   useEffect(() => {
     session?.setConnected(connection === undefined || connection === "online");
@@ -32,7 +38,7 @@ export function useSessionMetrics(session: InsightSession | undefined, hostId: s
       detach();
     };
   }, [session, visible]);
-  return snapshot;
+  return frame.current.display;
 }
 
 export function SidebarMetrics({
@@ -66,6 +72,8 @@ export function SidebarMetrics({
         paddingRight: layout.platform === "web" || layout.compact ? 44 : undefined }}>
         <MetricText theme={theme} cell heading testID="insights-sidebar-title" accessibilityRole="header"
           accessibilityLabel={snapshot.fixture ? [title, "演示数据"].filter(Boolean).join("，") : undefined}>{title}</MetricText>
+        {Object.values(snapshot.metrics).some(value => value.state === "stale") &&
+          <MetricText theme={theme} testID="insights-sidebar-retained">上次读数</MetricText>}
         {headerAccessory}
         {canCopy && <Pressable testID="insights-copy-session-id" accessibilityRole="button"
           accessibilityLabel="复制 Codex 会话 ID" onPress={copySessionId}

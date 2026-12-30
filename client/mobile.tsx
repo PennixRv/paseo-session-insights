@@ -117,10 +117,13 @@ export function installInsightsPill(
       const description = `${text.title}，${waiting ? "正在读取指标，" : ""}${quota}`;
       const { foregroundMuted } = theme.colors;
       const reading = pillReadingText(text, used);
+      const previousPerformance = snapshot.metrics.ttft.state === "stale" || snapshot.metrics.tps.state === "stale";
       return <Capsule item={item} testID="insights-static-pill" label={description} content={item.layout.compact ? content : undefined} parts={[{
         icon: <QuotaMark used={used} color={theme.colors[quotaTone(used, !previousQuota)]} track={foregroundMuted} fresh={!previousQuota} />,
         text: reading, gap: 4, color: connected ? undefined : `${foregroundMuted}`,
-      }]} />;
+      }, ...(previousPerformance || used !== undefined && previousQuota ? [{
+        icon: <Icon name="History" size={14} color={foregroundMuted} />,
+      }] : [])]} />;
     }
 
     return { dispose, mobile };

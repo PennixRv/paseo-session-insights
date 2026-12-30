@@ -32,9 +32,9 @@ type StreamSample = { id: string; threadId: string; streaming: boolean; complete
 type Scan = ReturnType<typeof newScan>;
 
 function newScan(end?: string) {
-  return { end, cursor: null as string | null, finished: false, complete: false, capped: false,
+  return { end, cursor: null as string | null, finished: false, complete: false, capped: false, lowerBound: false,
     cursors: new Set<string>(), charges: new Map<string, number | null>(), total: 0n, unsettled: 0,
-    latest: undefined as StreamSample | undefined, latestCompletedAt: 0 };
+    latest: undefined as StreamSample | undefined, latestCompletedAt: 0, latestCompletedId: "" };
 }
 
 class GatewayError extends Error {
@@ -129,15 +129,17 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
     }
     function projectCost(scan: Scan, observedAt: number): Metric {
       const cutoff = scan.end ? Date.parse(scan.end) : observedAt;
-      const info = { source: "cchp", observedAt, ...(cutoff === observedAt ? {} : { sampleAt: cutoff }) } as const;
-      if (scan.charges.size === scan.unsettled) return { ...info, state: scan.unsettled ? "waiting" : "no-records" };
+      const info = { source: "cchp", observedAt, ...(cutoff === observedAt ? {} : { sampleAt: cutoff }),
+        basis: "按请求查询上界筛选，金额为扫描时已结算值" } as const;
+      if (scan.charges.size === scan.unsettled)
+        return { ...info, state: scan.unsettled || !scan.complete ? "waiting" : "no-records" };
       // CCHP's billing ledger uses 10^10 units per credit.
       const digits = String(scan.total).padStart(11, "0");
       const amount = `${digits.slice(0, -10)}.${digits.slice(-10)}`.replace(/\.?0+$/, "");
       const value = [{ currency: "CRED", amount }];
       if (scan.capped) return { ...info, value, state: "partial", basis: "账本超过单次核对上限，显示部分金额" };
       if (scan.finished && now - cutoff >= 60_000) {
-        return { ...info, value, state: "stale", basis: "金额截至本轮账本扫描起点" };
+        return { ...info, value, state: "stale", basis: "按请求查询上界筛选，本轮金额扫描较早" };
       }
       return { ...info, value, state: scan.complete && !scan.unsettled ? "ready" : "partial" };
     }
@@ -190,6 +192,7 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
             if (isNetworkFailure(error)) throw new GatewayUnavailable();
             throw error;
           }
+          scan.lowerBound ||= page.totalIsLowerBound === true;
           for (const row of page.items) {
             if (row.apiKeyId !== options.apiKeyId || row.sessionId !== threadId ||
               (row.clientSessionId != null && row.clientSessionId !== threadId)) throw new GatewayError("unlinked");
@@ -210,9 +213,13 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
               } else scan.capped = true;
             }
             if (!sample || completedAt === null || completedAt > Date.parse(scan.end!) ||
-                row.status !== "succeeded") continue;
-            scan.latestCompletedAt = Math.max(scan.latestCompletedAt, completedAt);
-            if (!row.streaming || row.ttftMs == null || row.tpsMilli == null || !row.tpsBasis) continue;
+                row.status !== "succeeded" || !row.streaming) continue;
+            if (completedAt > scan.latestCompletedAt ||
+                completedAt === scan.latestCompletedAt && row.requestId > scan.latestCompletedId) {
+              scan.latestCompletedAt = completedAt;
+              scan.latestCompletedId = row.requestId;
+            }
+            if (row.ttftMs == null || row.tpsMilli == null || !row.tpsBasis) continue;
             const reading = {
               id: row.requestId, threadId, completedAt, streaming: true,
               ttftMs: row.ttftMs ?? undefined,
@@ -226,7 +233,7 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
           scan.cursor = page.nextCursor;
           if (scan.cursor === null || (scan.capped && !sample)) {
             scan.finished = true;
-            scan.complete = (sample || !scan.capped) && !page.totalIsLowerBound;
+            scan.complete = (sample || !scan.capped) && !scan.lowerBound;
           } else {
             if (scan.cursors.has(scan.cursor)) throw new GatewayError("error");
             scan.cursors.add(scan.cursor);
@@ -260,7 +267,9 @@ export function createCchpReader(options: Options, fetchImpl = globalThis.fetch,
           const { ttft, tps } = projectGateway({ complete: true,
             requests: performanceScan.latest ? [performanceScan.latest] : [], charges: [] }, threadId, clock(), "cchp");
           const old = now - Date.parse(performanceScan.end!) > 15_000 ||
-            performanceScan.latestCompletedAt > (performanceScan.latest?.completedAt ?? 0);
+            performanceScan.latestCompletedAt > (performanceScan.latest?.completedAt ?? 0) ||
+            performanceScan.latestCompletedAt === performanceScan.latest?.completedAt &&
+              performanceScan.latestCompletedId > performanceScan.latest.id;
           performance = Object.fromEntries(Object.entries({ ttft, tps }).map(([id, metric]) =>
             [id, old && metric && "value" in metric ? { ...metric, state: "stale" } : metric]));
         } else performance = retainedPerformance("waiting");

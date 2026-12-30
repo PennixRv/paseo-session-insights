@@ -117,6 +117,8 @@ export function AccountMetrics({ reading, theme, narrow, headerAccessory, offlin
             <MetricText theme={theme} cell heading accessibilityRole="header" testID="insights-account-title"
               accessibilityLabel={state === "missing-key" ? "ChatGPT，尚未配置 Sub2API 只读凭据" :
                 state === "forbidden" ? "ChatGPT，Sub2API 拒绝读取" : undefined}>{accountTitle(reading)}</MetricText>
+            {snapshot && (offline || [snapshot.quota, snapshot.subscription, ...usage].some(value => value?.state === "stale")) &&
+              <MetricText theme={theme} testID="insights-account-retained">上次读数</MetricText>}
             {headerAccessory}
           </View>,
           <MetricPair theme={theme} label={quotaStatusLabel} value={status}

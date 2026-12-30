@@ -8,7 +8,9 @@
 
 刷新、断线或暂时缺少数据时，同一账号、会话和统计窗口保留上次有效值。TTFT 和 TPS 必须属于同一成功请求，成组更新；新请求进行中、失败或测量未齐时，整组保留上次完整读数，不拼接新旧值。费用等其他指标独立更新。没有可用读数时保留原位置并留空。逐项状态可由屏幕阅读器读取；长文字超过可用宽度时直接裁切。会话缓存区分主机、工作区、Agent、物理来源目录和 Codex 线程；显示过渡不扩大缓存身份或复制权限。当前任务暂未核实时，旧目录标为“上次任务”。账号的跨日统计、已到期额度周期与确认失权按各自有效范围处理。
 
-会话查询的共享上限为八项，包含首次定位及末次身份复核；完整查询沿原生 Session RPC 的 60 秒截止。到期或卸载后中止支持取消的来源读取，拒绝迟到发布并回收查询名额。SDK 身份读取本身没有逐请求取消入口，仍受其原生截止约束；插件不宣称已终止该底层调用，也不因收到旧结果恢复已失效的查询。
+面板以“上次读数”、胶囊以历史图标标明旧值。账号跨日与额度到期后，旧数字只作陈旧显示，不认证为新窗口数据；明确失权或停用按来源状态撤销。显示缓冲不用于额度资格、复制或跳转。
+
+会话查询的共享上限为八项，协作查询每类各四项，都包含首次定位及末次身份复核；完整查询沿原生 Session RPC 的 60 秒截止。到期或卸载后中止支持取消的来源读取，拒绝迟到发布并回收查询名额。SDK 身份读取本身没有逐请求取消入口，仍受其原生截止约束；插件不宣称已终止该底层调用，也不因收到旧结果恢复已失效的查询。
 
 ## 本地验证
 
@@ -37,17 +39,17 @@ npm pack --dry-run
 | `PASEO_SESSION_INSIGHTS_WORKFLOW` | 设为 `1` 启用本地 Trellis 读取，设为 `0` 关闭。 |
 | `PASEO_SESSION_INSIGHTS_LIFECYCLE_CONFIG` | Lifecycle 使用非默认 `workflow.config` 时，设为该配置的绝对路径。 |
 
-CCHP 读取需要包含本插件接入的 Pennix Lifecycle 版本。使用 `pennix config edit` 在 Paseo 配置中启用会话指标 CCHP 取数，填写控制面 HTTPS 地址及该 Codex 推理密钥的 ID。运行 `pennix secrets edit`，在 `[cchp]` 下写入组织范围内具有 `usage:read` 的 `usage_token`。默认秘密文件为 `~/.config/pennix/secrets.toml`。运行 `pennix secrets check` 核对字段完整性。插件服务端通过 Lifecycle 私有管道读取配置和令牌，同一 daemon 的客户端共享指标结果。
+CCHP 读取需要包含本插件接入的 Pennix Lifecycle 版本。使用 `pennix config edit` 在 Paseo 配置中启用会话指标 CCHP 取数，填写控制面 HTTPS 地址及该 Codex 推理密钥的 ID。运行 `pennix secrets edit`，在 `[cchp]` 下写入组织范围内具有 `usage:read` 的 `usage_token`。默认秘密文件为 `~/.config/pennix/secrets.toml`。运行 `pennix secrets check` 核对字段完整性。插件服务端通过 Lifecycle 私有管道读取配置和令牌，同一 daemon 的客户端共享指标结果。源地址、推理密钥 ID 或授权材料变化时，服务端给读数换一个不含凭据的来源代次；旧来源的迟到响应被丢弃，旧数字不进入新来源的可信缓存。
 
-Sub2API 账号区需要支持 `--source sub2api` 的 Pennix Lifecycle。在 `pennix config edit` 中开启 Sub2API，填写 HTTPS 源地址和固定 OpenAI OAuth 账号 ID。在源端创建限定该账号所属分组、OpenAI、OAuth 的资源级只读管理 Key，仅授予 `accounts.read`、`accounts.identity.read`、`accounts.stats.read`、`openai.quota.read`，再通过 `pennix secrets edit` 私有保存到 `[sub2api] account_read_key`。不要使用推理 Key 或全权管理员 Key。用量只覆盖 Sub2API 已记录的数据，不合并其他网关历史。旧 CPA 接入和累计快照不再读取。
+Sub2API 账号区需要支持 `--source sub2api` 的 Pennix Lifecycle。在 `pennix config edit` 中开启 Sub2API，填写 HTTPS 源地址和固定 OpenAI OAuth 账号 ID。在源端创建限定该账号所属分组、OpenAI、OAuth 的资源级只读管理 Key，仅授予 `accounts.read`、`accounts.identity.read`、`accounts.stats.read`、`openai.quota.read`，再通过 `pennix secrets edit` 私有保存到 `[sub2api] account_read_key`。不要使用推理 Key 或全权管理员 Key。用量只覆盖 Sub2API 已记录的数据，不合并其他网关历史。空日期历史、重复日期或越界日期不能认证统计窗口，显示未知；这不等于认定上游实际串日。迟到的额度拒绝会使同绑定在途快照失效，状态探测也返回拒绝，重新核验身份与额度成功后才恢复。上海午夜和额度重置会安排必要补读，不等待原分钟节流结束。旧 CPA 接入和累计快照不再读取。
 
 启用 Copilot 后，GitHub Copilot 区块显示在 ChatGPT 上方。两个账号区都用“额度状态”显示已用百分比，例如 `26.36% 已用`。Copilot 标题右侧仍显示已用／总额度；单条进度条下是额度重置日和本周期的输入消耗、输出消耗、请求计数、缓存命中。额度来自 GitHub Copilot 本身，四项用量只覆盖 NAS 网关已记录的 Copilot 请求，不包含绕过网关的使用。
 
 先确认网关完整保留当前周期的记录，且 Viewer Key 未启用按密钥隔离。然后在支持 `--source copilot` 的 Pennix Lifecycle 中启用 Copilot 取数，填写 Viewer HTTPS 源地址，并通过 `pennix secrets edit` 将现有 Viewer Key 填入 `[copilot]` 的 `viewer_key`。不要填 GitHub 上游 Token 或管理员密钥。若周期无法对齐或历史未能完整读取，四项用量不会显示为零。未配置 Copilot 时不显示该区块。
 
-Codex 本地适配以 `threads` 索引和活动 JSONL 会话为基线。压缩历史分批读取，读取进度保存在 daemon 内存中。长日志在首次打开或 daemon 重启后可能需要多次刷新才能核对完整。Teamwork 按当前 Codex 会话的精确 owner 查询各项目及全局频道，Trellis 任务计数仍以当前工作区为准。
+Codex 本地适配以 `threads` 索引和活动 JSONL 会话为基线。压缩历史分批读取，读取进度保存在 daemon 内存中。长日志在首次打开或 daemon 重启后可能需要多次刷新才能核对完整。Teamwork 按当前 Codex 会话的精确 owner 查询当前物理项目（含同目录的历史别名）及全局频道，Trellis 任务计数仍以当前工作区为准。
 
-「Paseo 协作」和「Trellis 小队」各有一个活动胶囊。读到活动后，断线或覆盖不完整时保留入口，不显示旧计数、不播放活动动画。打开面板可查看同一绑定最近核对的时间和读数。确认没有未结事项后，胶囊收起；两类记录仍可从当前会话的命令中心打开。进行中列表末尾的「查看已结束」打开历史，历史列表顶部的「查看进行中」返回当前活动并清除历史筛选和分页。点击绑定已核实的 Paseo 协作者可打开原生会话，不会停止或归档 Agent；Trellis 队员条目只提供已核实的 Codex 会话 ID。Trellis 小队的完整活动与历史覆盖需要 Trellis `0.7.2-beta.61` 或兼容更新版及同版本 Paseo adapter，旧版只提供未完整核对的状态。
+「Paseo 协作」和「Trellis 小队」各有一个活动胶囊。读到活动后，断线或覆盖不完整时保留入口及上次完整核对的计数，以历史图标标明旧值，不播放活动动画；没有旧计数时只保留入口。打开面板可查看同一绑定最近核对的时间和读数。完整确认没有未结事项后，胶囊收起；两类记录仍可从当前会话的命令中心打开。进行中列表末尾的「查看已结束」打开历史，历史列表顶部的「查看进行中」返回当前活动并清除历史筛选和分页。点击绑定已核实的 Paseo 协作者可打开原生会话，不会停止或归档 Agent；Trellis 队员条目只提供已核实的 Codex 会话 ID。Trellis 小队的完整活动与历史覆盖需要 Trellis `0.7.2-beta.61` 或兼容更新版及同版本 Paseo adapter，旧版只提供未完整核对的状态。
 
 「报告待验收」表示执行结果已提交，仍需主代理处理；「报告已接受」只表示这份报告已通过审查。任务是否完成以 Trellis 任务状态为准。批次已占用容量但尚未确认派发时，面板显示「批次待核对」。历史按页读取，每页最多 128 条。只有完整覆盖时才显示总数；遇到无法识别的记录时，保留已核实的条目并标明核对未完成。
 
@@ -56,5 +58,7 @@ Codex 本地适配以 `threads` 索引和活动 JSONL 会话为基线。压缩�
 会话指标胶囊按 `42%·3.4s·37.3tok/s` 显示有效读数。七日额度环低于 75% 为绿，75% 至不足 90% 为琥珀，90% 起为红。协作状态的待审、需处理和失败提示只让外圈内的符号渐闪；系统设置减少动态时使用静态图标。
 
 [CCHP 请求记录](https://cch-plus.com/en/docs/guide/request-logs#isolation)以美元计价，面板以 `$` 显示已结算的调用费用，不代表实际充值付款金额。插件接口保留账本单位 `CRED`，按请求去重，优先取校正后的净金额。长会话的费用扫描跨刷新续页，结果可复用 60 秒。网关暂时不可用时，下一次读取可从已核对的分页进度继续。权限拒绝或会话归属冲突会清除关联的费用读数。
+
+费用按请求查询上界筛选，金额是扫描各页时观察到的已结算值；查询上界不是结算时刻，也不证明上游提供事务快照。接口的 `sampleAt`（存在时）标查询上界，`observedAt` 标本轮观察时刻，较早扫描的金额明确标旧值。跨页任何下界标记都会保留为覆盖不完整，不能因末页未重复标记而认证完整。物理线程复用时显示的仍是该线程累计用量，不逐包重复相加；没有准确包边界差值时不称为工作包费用。
 
 TTFT／TPS 只选当前会话、当前 API Key 下 `status=succeeded` 且已完成的流式请求，按完成时间选最新的完整测量组。TTFT 直接使用 CCHP 的 `ttftMs`，TPS 使用 `tpsMilli / 1000`，保留上游计时依据。接口按开始时间排序，因此性能扫描须核对固定时间上界内的全部分页；长会话可能需要多次刷新。覆盖未齐时不将首页样本称为全会话最新，而是保留已核实的旧组。性能扫描不受费用记录上限限制；历史费用读取失败不抹除已核实的性能结果。

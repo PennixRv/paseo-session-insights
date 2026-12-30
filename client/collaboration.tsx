@@ -465,12 +465,14 @@ export function installCollaboration(
           }
         }, [current, kind, observer, online, toast]);
         const { colors } = props.theme;
-        const presentation = collaborationPill(kind, current?.value, Boolean(current?.stale), online, current?.hadActivity);
+        const presentation = collaborationPill(kind, current?.value, Boolean(current?.stale), online,
+          current?.hadActivity, current?.lastVerified);
         if (!entry?.runtimeId) return null;
         const { parts, uncertain } = presentation ?? { parts: [], uncertain: false };
         const fresh = online && !uncertain;
         const label = [names[kind], ...parts.map(part => `${part.label} ${part.count}`),
-          uncertain ? current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
+          uncertain ? parts.length ? "上次读数，状态未完整核对" :
+            current?.refreshing && online ? "正在更新状态" : "状态未完整核对" : ""].filter(Boolean).join("，");
         return <Capsule item={props} testID={`${kind}-pill`} label={label} hidden={!presentation}
           panelTitle={panelNames[kind]} panelWidth={420}
           restore={canRestoreActivity && kind === "delegation" ? open =>
@@ -497,6 +499,7 @@ export function installCollaboration(
               color: statusColor(part.mark, colors, fresh),
               text: part.count > 999 ? "999+" : String(part.count),
             })),
+            ...(uncertain && parts.length ? [{ icon: <Icon name="History" size={14} color={colors.foregroundMuted} /> }] : []),
           ]} />;
       },
     })) : undefined;

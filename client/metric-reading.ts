@@ -37,6 +37,7 @@ function observeReading(view: ReadingView<unknown>, enabled: boolean, visible: b
       const reads = [...surfaces.values()];
       if (!foreground || !reads.length) return;
       view.notify();
+      if (view.refreshDelay() === 0) nextRead = 0;
       if (pending || Date.now() < nextRead || reads.every(mode => mode === "retained")) return;
       pending = true;
       void view.refresh(!reads.includes("full")).finally(() => {

@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { createCchpReader } from "./cchp.ts";
+import { randomUUID } from "node:crypto";
 
 const configSchema = z.strictObject({
   baseUrl: z.string().min(1).max(2048),
@@ -77,7 +78,7 @@ function cacheLookup<T>(read: (signal: AbortSignal) => Promise<T | null>, clock 
 
 export function createLifecycleCchpReader(read = readConfig, fetchImpl = globalThis.fetch, clock = Date.now) {
   const lookup = cacheLookup(read, clock);
-  let current: { config: GatewayConfig; read: ReturnType<typeof createCchpReader> } | undefined;
+  let current: { config: GatewayConfig; binding: string; read: ReturnType<typeof createCchpReader> } | undefined;
   return async (threadId: string | null, signal: AbortSignal) => {
     if (!threadId || signal.aborted) return;
     const config = await lookup(signal);
@@ -88,10 +89,11 @@ export function createLifecycleCchpReader(read = readConfig, fetchImpl = globalT
     }
     if (!current || current.config.baseUrl !== config.baseUrl || current.config.apiKeyId !== config.apiKeyId ||
         current.config.token !== config.token) {
-      current = { config, read: createCchpReader(config, fetchImpl, clock) };
+      current = { config, binding: randomUUID(), read: createCchpReader(config, fetchImpl, clock) };
     }
     const selected = current;
     const result = await selected.read(threadId, signal);
-    if (current === selected && !signal.aborted) return result;
+    if (current === selected && !signal.aborted) return Object.fromEntries(Object.entries(result).map(([id, metric]) =>
+      [id, metric && { ...metric, sourceBinding: selected.binding }]));
   };
 }

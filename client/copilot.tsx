@@ -33,6 +33,7 @@ export function CopilotMetrics({ theme, reading, offline, narrow }: Pick<PluginH
     <View style={{ gap: metricRows }}>
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: metricRows }}>
         <MetricText theme={theme} heading cell accessibilityRole="header">GitHub Copilot</MetricText>
+        {(quotaStale || usageStale) && <MetricText theme={theme} testID="insights-copilot-retained">上次读数</MetricText>}
         <MetricText theme={theme} numeric fit testID="insights-copilot-ratio"
           accessibilityLabel={ratio ? describe("已用额度与总额度", ratio, quotaStale) : undefined}>{ratio}</MetricText>
       </View>

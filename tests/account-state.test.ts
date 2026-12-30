@@ -11,6 +11,50 @@ const account = {
   week: { state: "error" },
 } satisfies AccountSnapshot;
 
+test("account switches prefer the target cache and keep unknown-target placeholders out of trusted data", async () => {
+  let now = 100;
+  let selected = "a".repeat(64);
+  const cache = createAccountCache(() => now);
+  const responses = new Map<string, AccountSnapshot>([
+    [selected, { ...account, binding: selected }],
+    ["b".repeat(64), { ...account, binding: "b".repeat(64),
+      today: { state: "ready", data: { ...account.today.data, tokens: 111 } } }],
+    ["c".repeat(64), { ...account, binding: "c".repeat(64),
+      quota: { state: "error" }, today: { state: "error" } }],
+  ]);
+  const view = cache.attach(async only => only ? { state: "available", binding: selected } : responses.get(selected)!);
+  await view.refresh(false);
+  selected = "b".repeat(64);
+  now += 60_000;
+  await view.refresh(false);
+  selected = "a".repeat(64);
+  now += 60_000;
+  await view.probe();
+  let value = view.snapshot();
+  assert(value?.state === "enabled");
+  assert.equal(value.today.data?.tokens, 620000);
+  selected = "c".repeat(64);
+  now += 60_000;
+  await view.probe();
+  value = view.snapshot();
+  assert(value?.state === "enabled");
+  assert.equal(value.today.data?.tokens, 620000);
+  assert.equal(value.today.state, "stale");
+  assert.equal(view.quota(), undefined);
+  await view.refresh(false);
+  value = view.snapshot();
+  assert(value?.state === "enabled");
+  assert.equal(value.today.data?.tokens, 620000);
+  const other = cache.attach(async () => ({ state: "available", binding: selected }));
+  await other.probe();
+  const shared = other.snapshot();
+  assert(shared?.state === "enabled");
+  assert.equal(shared.today.data, undefined, "the placeholder is not the new account's data");
+  assert.equal(shared.quota.data, undefined);
+  other.dispose();
+  view.dispose();
+});
+
 test("a remounted footer immediately restores the same daemon's account view and avoids a duplicate read", async () => {
   let now = 100;
   let calls = 0;
@@ -146,7 +190,7 @@ test("the first frame on another verified daemon shows the same account during r
   assert.equal(reads, 1);
 });
 
-test("a verified reconnect retains subscription data and clears a reset or previous day", async () => {
+test("a verified reconnect retains old display at a reset or previous day without granting current quota", async () => {
   const start = Date.parse("2026-12-12T15:59:30Z");
   let now = start;
   const binding = "a".repeat(64);
@@ -174,14 +218,36 @@ test("a verified reconnect retains subscription data and clears a reset or previ
   assert(stale?.state === "enabled");
   assert.equal(reconnect.snapshot(), stale);
   assert.equal(stale.subscription.state, "stale");
-  assert.equal(stale.quota.data?.window, null);
-  assert.deepEqual(stale.today, { state: "stale", data: undefined });
+  assert.equal(stale.quota.data?.window?.used, 42);
+  assert.deepEqual(stale.today, { state: "stale", data: account.today.data });
   assert.equal(reads, 1);
   now += 300_000;
   const stillVisible = reconnect.snapshot();
   assert(stillVisible?.state === "enabled");
   assert.equal(stillVisible.subscription.data, "2026-12-31");
   assert.equal(reconnect.quota(), undefined);
+});
+
+test("Shanghai midnight and quota reset trigger a due source read without waiting for the minute throttle", async () => {
+  for (const boundary of ["midnight", "quota"] as const) {
+    let now = Date.parse(boundary === "midnight" ? "2026-12-30T15:59:50Z" : "2026-12-30T12:00:00Z");
+    const binding = "d".repeat(64);
+    let calls = 0;
+    const reset = now + (boundary === "quota" ? 10_000 : 3600_000);
+    const view = createAccountCache(() => now).attach(async only => only ? { state: "available", binding } : ({
+      ...account, binding, observedAt: now, quota: { state: "ready", data: {
+        cards: null, window: { used: ++calls, resetAt: (calls === 1 ? reset : now + 3600_000) / 1000 },
+      } },
+    }));
+    await view.refresh(false);
+    assert.equal(calls, 1);
+    now += 10_000;
+    assert.equal(view.refreshDelay(), 0);
+    await view.refresh(false);
+    assert.equal(calls, 2);
+    assert.ok(view.refreshDelay() > 0);
+    view.dispose();
+  }
 });
 
 test("the capsule and overview keep the same verified quota window until reset or authorization loss", async () => {
@@ -301,7 +367,7 @@ test("one source changing its configured binding does not leave a concurrent vie
   assert.equal(reads, 1);
 });
 
-test("rebinding and unload discard access to the previous account", async () => {
+test("rebinding retains only a marked display and unload discards it", async () => {
   let now = 100;
   const cache = createAccountCache(() => now);
   const source = { ...account, binding: "a".repeat(64) };
@@ -315,7 +381,11 @@ test("rebinding and unload discard access to the previous account", async () => 
   now += 60_000;
   binding = "b".repeat(64);
   await second.probe();
-  assert.equal(second.snapshot()?.state, "available");
+  const display = second.snapshot();
+  assert(display?.state === "enabled");
+  assert.equal(display.today.data?.tokens, source.today.data.tokens);
+  assert.equal(display.today.state, "stale");
+  assert.equal(second.quota(), undefined);
   second.dispose();
   assert.equal(second.snapshot(), undefined);
 });

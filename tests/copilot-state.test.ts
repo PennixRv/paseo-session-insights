@@ -29,7 +29,7 @@ test("the sidebar and a reopened summary share one in-flight refresh and reuse t
   assert.equal(view.snapshot(), ready);
 });
 
-test("refresh leaves the current reading in place; failure marks it stale without carrying it past reset", async () => {
+test("refresh and reset retain a marked display until the source supplies a replacement", async () => {
   let time = 1;
   let reject!: (error: Error) => void;
   const second = new Promise<CopilotReading>((_done, fail) => { reject = fail; });
@@ -42,7 +42,9 @@ test("refresh leaves the current reading in place; failure marks it stale withou
   await refresh;
   assert.deepEqual(view.snapshot(), { ...ready, quotaStale: true, usageStale: true });
   time = resetAt;
-  assert.deepEqual(view.snapshot(), { state: "enabled" });
+  assert.deepEqual(view.snapshot(), { ...ready, quotaStale: true, usageStale: true });
+  assert.equal(view.snapshot(), view.snapshot());
+  assert.equal(view.expiryDelay(), Infinity);
   const otherHost = createCopilotView(async () => ({ state: "disabled" }));
   await otherHost.refresh();
   assert.deepEqual(otherHost.snapshot(), { state: "disabled" });

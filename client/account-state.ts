@@ -21,16 +21,22 @@ const available: AccountSnapshot = { state: "available" };
 const blank = (): Reading => ({ checkedAt: -Infinity, observedAt: -Infinity, showAccount: false, members: 0 });
 const shanghaiDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 
-function displayReading(value: Enabled, stale: boolean, reset: boolean, dayChanged: boolean): Enabled {
+function displayReading(value: Enabled, stale: boolean, reset: boolean, dayChanged: boolean, retained?: Enabled): Enabled {
+  function slot<K extends Slot>(key: K): Enabled[K] {
+    const current = value[key];
+    const previous = retained?.[key];
+    return current?.state !== "ready" && current?.data === undefined && previous?.data !== undefined
+      ? { ...previous, state: "stale" } : current;
+  }
+  const quota = slot("quota"), subscription = slot("subscription");
+  const today = slot("today"), week = slot("week"), month = slot("month");
   return {
     ...value,
-    quota: stale || reset ? { state: "stale", data: value.quota.data && {
-      ...value.quota.data, window: reset ? null : value.quota.data.window,
-    } } : value.quota,
-    subscription: stale ? { ...value.subscription, state: "stale" } : value.subscription,
-    today: stale || dayChanged ? { state: "stale", data: dayChanged ? undefined : value.today.data } : value.today,
-    week: stale || dayChanged ? { state: "stale", data: dayChanged ? undefined : value.week.data } : value.week,
-    month: value.month && (stale || dayChanged ? { state: "stale", data: dayChanged ? undefined : value.month.data } : value.month),
+    quota: stale || reset ? { ...quota, state: "stale" } : quota,
+    subscription: stale ? { ...subscription, state: "stale" } : subscription,
+    today: stale || dayChanged ? { ...today, state: "stale" } : today,
+    week: stale || dayChanged ? { ...week, state: "stale" } : week,
+    month: month && (stale || dayChanged ? { ...month, state: "stale" } : month),
   };
 }
 
@@ -49,25 +55,35 @@ export function createAccountCache(clock = Date.now) {
       let failedAt = -Infinity;
       let pending: Promise<void> | undefined;
       let checking: Promise<AccountDisplay | undefined> | undefined;
-      let projection: { value: Enabled; stale: boolean; reset: boolean; dayChanged: boolean; snapshot: Enabled } | undefined;
+      let retained: Enabled | undefined;
+      let projection: { value: Enabled; retained?: Enabled; stale: boolean; reset: boolean; dayChanged: boolean; snapshot: Enabled } | undefined;
       const snapshot = (): AccountDisplay | undefined => {
         if (disposed) return undefined;
-        const value = reading.value ?? local.value;
+        const current = reading.value ?? local.value;
+        const transitioning = current === undefined || current.state === "available";
+        const value = transitioning && retained ? retained : current;
         if (value?.state !== "enabled") return value;
+        const prior = retained;
+        const fallback = prior && slots.some(key =>
+          value[key]?.state !== "ready" && value[key]?.data === undefined && prior[key]?.data !== undefined)
+          ? prior : undefined;
         const now = clock();
         const reset = now >= (value.quota.data?.window?.resetAt ?? Infinity) * 1000;
         const dayChanged = value.observedAt !== undefined && shanghaiDay.format(value.observedAt) !== shanghaiDay.format(now);
-        const stale = now >= reading.observedAt + refreshMs || failedAt >= reading.observedAt;
-        if (!stale && !reset && !dayChanged) return value;
+        const stale = transitioning || now >= reading.observedAt + refreshMs || failedAt >= reading.observedAt;
+        if (!stale && !reset && !dayChanged && !fallback) return value;
         // The external store must return the same object until the visible state changes.
-        if (projection?.value !== value || projection.stale !== stale || projection.reset !== reset ||
+        if (projection?.value !== value || projection.retained !== fallback || projection.stale !== stale || projection.reset !== reset ||
             projection.dayChanged !== dayChanged) {
-          projection = { value, stale, reset, dayChanged, snapshot: displayReading(value, stale, reset, dayChanged) };
+          projection = { value, retained: fallback, stale, reset, dayChanged,
+            snapshot: displayReading(value, stale, reset, dayChanged, fallback) };
         }
         return projection.snapshot;
       };
       function rebind(next: string | undefined) {
         if (binding === next) return;
+        const previous = snapshot();
+        if (previous?.state === "enabled") retained = previous;
         if (binding) reading.members--;
         for (const [key, previous] of accounts) {
           if (previous.members === 0 && previous.value?.state !== "enabled") accounts.delete(key);
@@ -86,7 +102,7 @@ export function createAccountCache(clock = Date.now) {
           }
         }
       }
-      function apply(next: AccountSnapshot) {
+      function apply(next: AccountSnapshot, statusOnly = false) {
         if (disposed) return;
         const now = clock();
         if (next.state === "error") {
@@ -96,11 +112,16 @@ export function createAccountCache(clock = Date.now) {
           return;
         }
         const nextBinding = "binding" in next ? next.binding : undefined;
-        if (binding && binding !== nextBinding && reading.members === 1) {
-          reading.value = undefined;
-          reading.observedAt = -Infinity;
-        }
         const canRetain = binding !== undefined && binding === nextBinding;
+        const previousDisplay = snapshot();
+        if (previousDisplay?.state === "enabled") retained = previousDisplay;
+        if (next.state === "missing-key" || next.state === "disabled") {
+          if (binding && reading.members === 1) {
+            reading.value = undefined;
+            reading.observedAt = -Infinity;
+          }
+          retained = undefined;
+        }
         rebind(nextBinding);
         verifiedAt = now;
         if (next.state === "available") {
@@ -158,16 +179,18 @@ export function createAccountCache(clock = Date.now) {
           } else {
             reading.value = next;
             reading.slotAt = undefined;
+            retained = undefined;
           }
           failedAt = -Infinity;
-          reading.checkedAt = now;
+          if (!statusOnly || next.state !== "forbidden" || previous?.state !== "forbidden")
+            reading.checkedAt = now;
           reading.observedAt = next.state === "enabled" ? now : -Infinity;
         }
         notify();
       }
       async function load(statusOnly: boolean) {
         try {
-          apply(await read(statusOnly));
+          apply(await read(statusOnly), statusOnly);
         } catch {
           apply({ state: "error" });
         }
@@ -176,6 +199,14 @@ export function createAccountCache(clock = Date.now) {
         if (disposed) return Promise.resolve();
         if (checking) return checking.then(() => {});
         return pending ??= load(true).finally(() => { pending = undefined; });
+      }
+      function windowChanged(now = clock()) {
+        const value = reading.value;
+        if (value?.state !== "enabled") return false;
+        const reset = (value.quota.data?.window?.resetAt ?? Infinity) * 1000;
+        const midnight = Date.parse(`${shanghaiDay.format(now)}T00:00:00+08:00`);
+        return now >= reset && reading.checkedAt < reset ||
+          value.observedAt !== undefined && value.observedAt < midnight && reading.checkedAt < midnight;
       }
       return {
         snapshot,
@@ -197,6 +228,7 @@ export function createAccountCache(clock = Date.now) {
         probe,
         refreshDelay: () => {
           if (reading.value?.state !== "enabled") return refreshMs;
+          if (windowChanged()) return 0;
           const now = clock();
           const nextRead = Math.max(reading.checkedAt, failedAt) + refreshMs;
           const reset = (reading.value.quota.data?.window?.resetAt ?? Infinity) * 1000;
@@ -230,7 +262,7 @@ export function createAccountCache(clock = Date.now) {
             }
             if (disposed) return;
             if (clock() < reading.checkedAt + refreshMs &&
-                (reading.value?.state === "enabled" || reading.value?.state === "forbidden")) {
+                (reading.value?.state === "enabled" || reading.value?.state === "forbidden") && !windowChanged()) {
               notify();
               return snapshot();
             }

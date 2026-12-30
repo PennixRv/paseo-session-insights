@@ -38,6 +38,7 @@ const unavailable = z.enum([
 ]);
 const fields = {
   source: sources.optional(),
+  sourceBinding: z.string().min(1).max(128).optional(),
   observedAt: stamp.optional(),
   sampleAt: stamp.optional(),
   requestId: z.string().min(1).max(256).optional(),

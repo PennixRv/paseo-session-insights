@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { copyFocusedSessionId, findFocusedAgent, sameTarget, sessionBindingKey, type SessionBinding } from "../client/focus.ts";
-import { createSession } from "../client/session.ts";
+import { createSession, retainSessionDisplay } from "../client/session.ts";
 import { pillLabel, pillReadingText } from "../client/pill-label.ts";
 import { fixtureSnapshot } from "../server/fixture.ts";
 import { createSnapshotHandler, type Subject } from "../server/snapshot.ts";
@@ -33,6 +33,19 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test("switching the visible session preserves a marked frame without modifying the target's reading", () => {
+  const prior = sessionSnapshot(fixtureSnapshot(100));
+  const loading = sessionSnapshot(emptySnapshot("loading"));
+  const display = retainSessionDisplay(loading, prior);
+  assert.deepEqual(display.metrics.input, { ...prior.metrics.input, state: "stale" });
+  assert.equal(loading.metrics.input.state, "loading");
+  const target = sessionSnapshot(fixtureSnapshot(200));
+  target.metrics.input = { state: "ready", value: 333 };
+  assert.deepEqual(retainSessionDisplay(target, prior).metrics.input, { state: "ready", value: 333 });
+  const unlinked = sessionSnapshot(emptySnapshot("unlinked"));
+  assert.equal(retainSessionDisplay(unlinked, prior).metrics.input.state, "unlinked");
+});
+
 test("session and collaboration cache bindings include the current physical source root", () => {
   const binding = { serverId: "server", agentId: "agent", workspaceId: "workspace", runtimeId: "thread", root: "/first" };
   assert.notEqual(sessionBindingKey(binding), sessionBindingKey({ ...binding, root: "/second" }));
@@ -60,6 +73,26 @@ test("one metric can retain the last value while independent readings keep updat
   assert.deepEqual(session.current().metrics.cost, { state: "forbidden" });
   assert.equal(session.current().activeTaskDirectory, null);
   session.dispose();
+});
+
+test("same-thread source changes cannot make an old gateway amount trusted data for the new source", async () => {
+  let response = sessionSnapshot(fixtureSnapshot(100));
+  for (const id of ["cost", "ttft", "tps"] as const) response.metrics[id].sourceBinding = "source-a";
+  const session = createSession(async () => response, Date.now, "gateway-source-switch");
+  await session.refresh();
+  const missing = sessionSnapshot(emptySnapshot("waiting"));
+  for (const id of ["cost", "ttft", "tps"] as const) missing.metrics[id].sourceBinding = "source-b";
+  response = missing;
+  await session.refresh();
+  assert.equal(session.current().metrics.cost.state, "stale");
+  const other = createSession(async () => missing, Date.now, "gateway-source-switch");
+  assert.equal(other.current().metrics.cost.state, "loading", "display-only source A was not cached as B data");
+  response = sessionSnapshot(emptySnapshot("no-records"));
+  for (const id of ["cost", "ttft", "tps"] as const) response.metrics[id].sourceBinding = "source-b";
+  await session.refresh();
+  assert.equal(session.current().metrics.cost.state, "no-records");
+  session.dispose();
+  other.dispose();
 });
 
 test("a linked session retains the last successful pair until the newest request has both measurements", async () => {

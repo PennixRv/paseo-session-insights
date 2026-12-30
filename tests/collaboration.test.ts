@@ -86,18 +86,31 @@ test("history and empty or unverified reads never add an activity pill", () => {
   assert.equal(collaborationPill("teamwork", value, false, true), null);
 });
 
-test("offline and stale readings never advertise cached counts as live work", () => {
+test("offline and stale readings retain explicitly uncertain counts without advertising live work", () => {
   const value = unavailableCollaboration(start.thread);
   value.delegation.coverage = value.teamwork.coverage = value.teamwork.activeCoverage = "complete";
   value.delegation.counts.running = 2;
   value.teamwork.counts.awaiting_review = 3;
   for (const kind of ["delegation", "teamwork"] as const) {
     assert.equal(collaborationPill(kind, value, false, true)?.parts.length, 1);
-    assert.equal(collaborationPill(kind, value, true, true)?.parts.length, 0);
+    assert.equal(collaborationPill(kind, value, true, true)?.parts.length, 1);
     assert.equal(collaborationPill(kind, value, true, true)?.uncertain, true);
     assert.equal(collaborationPill(kind, value, false, false)?.uncertain, true);
     assert.match(lastVerifiedActivity(kind, value)!.text, / [23]$/);
   }
+});
+
+test("incomplete current activity keeps the last complete count, never its partial count or an invented zero", () => {
+  const previous = unavailableCollaboration(start.thread);
+  previous.teamwork.coverage = previous.teamwork.activeCoverage = "complete";
+  previous.teamwork.counts.running = 7;
+  const incomplete = unavailableCollaboration(start.thread);
+  incomplete.teamwork.coverage = incomplete.teamwork.activeCoverage = "partial";
+  incomplete.teamwork.counts.running = 2;
+  assert.deepEqual(collaborationPill("teamwork", incomplete, false, true, true, previous)?.parts.map(part => part.count), [7]);
+  const zero = unavailableCollaboration(start.thread);
+  zero.teamwork.coverage = zero.teamwork.activeCoverage = "complete";
+  assert.equal(collaborationPill("teamwork", zero, false, true, true, previous), null);
 });
 
 test("both panels separate five-character lifecycle labels from dynamic information", () => {
@@ -151,7 +164,9 @@ test("remount preserves only exact-binding activity counts until fresh settlemen
   assert.equal(cached.refreshing, true);
   for (const kind of ["teamwork", "delegation"] as const) {
     assert.equal(cached.lastVerified?.[kind].rows.length, 0);
-    assert.deepEqual(collaborationPill(kind, cached.lastVerified, cached.stale, true), { parts: [], uncertain: true });
+    const retained = collaborationPill(kind, cached.lastVerified, cached.stale, true);
+    assert.equal(retained?.uncertain, true);
+    assert.deepEqual(retained?.parts.map(part => part.count), [kind === "teamwork" ? 2 : 1]);
   }
   const close = reopened.attach();
   const fresh = await reopened.refresh();

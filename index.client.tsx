@@ -15,6 +15,7 @@ import { MetricDivider, MetricText, metricInset, metricSection, useMetricGrid } 
 import { CopilotMetrics, useCopilot } from "./client/copilot.tsx";
 import { createCopilotView } from "./client/copilot-state.ts";
 import { copilotRpc } from "./shared/copilot.ts";
+import { observeAgentDirectory } from "./client/directory.ts";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
@@ -212,28 +213,23 @@ export default function contribute(client: PluginClientContext) {
   }
   function observeDirectory() {
     // Collaborators use background workspaces but can be the focused Agent after navigation.
-    void client.paseo.agents.list({ includeBackground: true, subscribe: {}, signal: lifetime.signal }).then(({ subscription }) => {
-      if (lifetime.signal.aborted) return;
-      stopDirectory = subscription.subscribe({
-        snapshot: ({ entries: snapshot }) => {
-          if (lifetime.signal.aborted) return;
-          delay = 1_000;
-          const ids = new Set(snapshot.map(({ agent }) => agent.id));
-          for (const id of entries.keys()) if (!ids.has(id)) remove(id);
-          for (const { agent } of snapshot) upsert(agent);
-          directoryReady = true;
-          notify();
-        },
-        update: message => {
-          if (lifetime.signal.aborted || !directoryReady || message.type !== "agent_update") return;
-          const update = message.payload;
-          if (update.kind === "upsert") upsert(update.agent);
-          else remove(update.agentId);
-          notify();
-        },
-        error: retryDirectory,
-      });
-    }).catch(retryDirectory);
+    stopDirectory = observeAgentDirectory(client.paseo.agents, lifetime.signal, snapshot => {
+      delay = 1_000;
+      const ids = new Set(snapshot.map(agent => agent.id));
+      for (const id of entries.keys()) if (!ids.has(id)) remove(id);
+      for (const agent of snapshot) upsert(agent);
+      directoryReady = true;
+      notify();
+    }, update => {
+      if (!directoryReady) return;
+      if (update.kind === "upsert") upsert(update.agent);
+      else remove(update.agentId);
+      notify();
+    }, retryDirectory, () => {
+      directoryReady = false;
+      for (const { session } of entries.values()) session.setConnected(false);
+      notify();
+    });
   }
   observeDirectory();
   return () => {

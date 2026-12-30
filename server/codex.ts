@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { createHash } from "node:crypto";
-import { open, realpath } from "node:fs/promises";
+import { open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { Metric, MetricId, Unavailable } from "../shared/metrics.ts";
 import { projectCodex } from "./usage.ts";
@@ -17,6 +17,7 @@ type Projection = Partial<Record<MetricId, Metric>>;
 type Scan = {
   usage?: { input_tokens: unknown; output_tokens: unknown; cached_input_tokens: unknown };
   usageAt?: number;
+  usageUnknown?: boolean;
   compactionAt?: number;
   compactionWindow?: number;
   compactionUnknown?: boolean;
@@ -77,7 +78,7 @@ function scanRecords(bytes: Buffer, cursor: number, state: Scan): number {
     const buffer = bytes.subarray(cursor, end);
     const prefix = buffer.subarray(0, 256).toString("utf8");
     const recordPrefix = rolloutPrefix.exec(prefix)?.groups;
-    if (!recordPrefix) { state.compactionUnknown = true; state.usage = undefined; continue; }
+    if (!recordPrefix) { state.compactionUnknown = state.usageUnknown = true; state.usage = undefined; continue; }
     const { kind, time } = recordPrefix;
     if (kind === "compacted") {
       const window = compactWindow(buffer.toString("utf8"));
@@ -93,11 +94,12 @@ function scanRecords(bytes: Buffer, cursor: number, state: Scan): number {
     if (kind !== "event_msg") continue;
     if (prefix.includes('"payload":{"type":"thread_rolled_back"')) {
       state.compactionUnknown = true;
+      state.usageUnknown = true;
       state.usage = undefined;
       continue;
     }
     if (!prefix.includes('"payload":{"type":"token_count"')) continue;
-    if (buffer.length > metadataBudget) { state.usage = undefined; continue; }
+    if (buffer.length > metadataBudget) { state.usageUnknown = true; state.usage = undefined; continue; }
     try {
       const record = JSON.parse(buffer.toString("utf8"));
       const total = record.payload?.info?.total_token_usage;
@@ -107,11 +109,13 @@ function scanRecords(bytes: Buffer, cursor: number, state: Scan): number {
           cached_input_tokens: total.cached_input_tokens,
         };
         if (Object.values(state.usage).some(value => typeof value !== "number")) state.usage = undefined;
+        state.usageUnknown = state.usage === undefined;
         state.usageAt = timestamp(record.timestamp);
       } else if (total !== undefined) {
         state.usage = undefined;
+        state.usageUnknown = true;
       }
-    } catch { state.usage = undefined; }
+    } catch { state.usageUnknown = true; state.usage = undefined; }
   }
   return cursor;
 }
@@ -197,9 +201,11 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
           // A large unrelated item can be skipped; oversized metadata cannot establish completeness.
           if (!kind || kind === "compacted" || prefix.includes('"payload":{"type":"thread_rolled_back"')) {
             state.compactionUnknown = true;
+            state.usageUnknown = true;
             state.usage = undefined;
           } else if (kind === "event_msg" && prefix.includes('"payload":{"type":"token_count"')) {
             state.usage = undefined;
+            state.usageUnknown = true;
           }
           state.skippingLine = true;
           consumed = length;
@@ -209,6 +215,7 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
       }
       let usage = state.usage;
       let usageAt = state.usageAt;
+      let usageUnknown = state.usageUnknown;
       if (!reachedEnd) {
         // Keep cumulative token readings useful while the earlier history catches up.
         const start = Math.max(newline + 1, stats.size - tailBudget);
@@ -217,30 +224,37 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
         const tailState: Scan = {};
         const firstComplete = start === newline + 1 ? 0 : tail.indexOf(10) + 1;
         if (start === newline + 1 || firstComplete > 0) scanRecords(tail, firstComplete, tailState);
-        ({ usage, usageAt } = tailState);
+        ({ usage, usageAt, usageUnknown } = tailState);
       }
       const boundary = await boundaryAt(verifiedOffset);
       const last = await file.stat();
+      const current = await stat(recording);
       if (signal.aborted) return unavailable("error");
-      if (!boundary || last.size < stats.size ||
+      if (current.dev !== stats.dev || current.ino !== stats.ino || current.birthtimeMs !== stats.birthtimeMs ||
+        current.size !== last.size || current.mtimeMs !== last.mtimeMs || current.ctimeMs !== last.ctimeMs ||
+        !boundary || last.size < stats.size ||
         (last.size === stats.size && (last.mtimeMs !== stats.mtimeMs || last.ctimeMs !== stats.ctimeMs))) {
         return unavailable("waiting");
       }
-      if (checkpoints.get(key) === previous) {
-        checkpoints.delete(key);
-        if (checkpoints.size >= 32) checkpoints.delete(checkpoints.keys().next().value!);
-        checkpoints.set(key, { fileId, offset: verifiedOffset, size: stats.size,
-          modified: stats.mtimeMs, changed: stats.ctimeMs, boundary, state });
-      }
+      if (checkpoints.get(key) !== previous) return unavailable("waiting");
+      checkpoints.delete(key);
+      if (checkpoints.size >= 32) checkpoints.delete(checkpoints.keys().next().value!);
+      checkpoints.set(key, { fileId, offset: verifiedOffset, size: stats.size,
+        modified: stats.mtimeMs, changed: stats.ctimeMs, boundary, state });
       const result = projectCodex({
         threadId, usage, usageAt, compactionAt: state.compactionAt,
         compactionWindow: reachedEnd && !state.compactionUnknown && !state.skippingLine
           ? state.compactionWindow ?? (verifiedOffset === stats.size && last.size === stats.size ? 0 : undefined)
           : undefined,
       }, threadId, Date.now());
+      if (!usage && (usageUnknown || !reachedEnd || verifiedOffset !== stats.size || last.size !== stats.size)) {
+        for (const id of ["input", "output", "cachedInput", "cache"] as const)
+          result[id] = { state: usageUnknown ? "error" : "waiting", source: "codex" };
+      }
       if (state.compactionUnknown) {
         result.compactions = { state: "error", source: "codex", basis: "无法核对完整压缩历史" };
-      } else if (!reachedEnd || state.skippingLine) {
+      } else if (!reachedEnd || state.skippingLine ||
+          state.compactionWindow === undefined && (verifiedOffset !== stats.size || last.size !== stats.size)) {
         result.compactions = { state: "waiting", source: "codex", basis: "压缩历史待续读" };
       }
       return result;

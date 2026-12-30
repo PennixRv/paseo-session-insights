@@ -157,15 +157,20 @@ export function lastVerifiedActivity(kind: CollaborationKind, value?: Collaborat
   return { at, text: parts.map(part => `${part.label} ${part.count}`).join(" · ") || "没有未结活动" };
 }
 
-export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean, hadActivity = false) {
-  const parts = kind === "delegation"
+export function collaborationPill(kind: CollaborationKind, value: Collaboration | undefined, stale: boolean, online: boolean,
+  hadActivity = false, lastVerified?: Collaboration) {
+  const current = kind === "delegation"
     ? activeSegments(delegationStages, value?.delegation.counts)
     : activeSegments(teamworkStages, value?.teamwork.counts);
   const uncertain = activityCoverage(kind, value) !== "complete" || stale || !online;
-  if (!parts.length || kind === "teamwork" && parts.every(part => part.mark === "idle")) {
+  if (!current.length || kind === "teamwork" && current.every(part => part.mark === "idle")) {
     if (!uncertain || !hadActivity) return null;
   }
-  return { parts: uncertain ? [] : parts, uncertain };
+  const remembered = lastVerified ?? (activityCoverage(kind, value) === "complete" ? value : undefined);
+  const parts = uncertain ? kind === "delegation"
+    ? activeSegments(delegationStages, remembered?.delegation.counts)
+    : activeSegments(teamworkStages, remembered?.teamwork.counts) : current;
+  return { parts, uncertain };
 }
 
 export function activityCoverage(kind: CollaborationKind, value?: Collaboration) {

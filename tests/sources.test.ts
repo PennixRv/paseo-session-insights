@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -32,6 +32,34 @@ test("Lifecycle CCHP configuration coalesces reads and stops using a revoked tok
   now += 15_000;
   assert.equal(await read("a", signal), undefined);
   assert.deepEqual(sent, ["Bearer fixture-one", "Bearer fixture-one", "Bearer fixture-two"]);
+});
+
+test("gateway source generations change without revealing credentials and late old-source output is rejected", async () => {
+  let now = 0;
+  let token = "first-fixture";
+  let finish!: () => void;
+  const delayed = new Promise<void>(done => { finish = done; });
+  let blocked = false;
+  const reader = createLifecycleCchpReader(async () => ({
+    baseUrl: "https://gateway.invalid", apiKeyId: "key", token,
+  }), async (_url, options) => {
+    if (new Headers(options?.headers).get("authorization") === "Bearer first-fixture" && blocked) await delayed;
+    return Response.json({ page: { items: [], nextCursor: null } });
+  }, () => now);
+  const signal = new AbortController().signal;
+  const first = await reader("thread", signal);
+  blocked = true;
+  const late = reader("other-thread", signal);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  token = "second-fixture";
+  now += 15_000;
+  const second = await reader("thread", signal);
+  finish();
+  assert.equal(await late, undefined);
+  assert.ok(first?.cost?.sourceBinding);
+  assert.ok(second?.cost?.sourceBinding);
+  assert.notEqual(first.cost.sourceBinding, second.cost.sourceBinding);
+  assert.equal(JSON.stringify([first, second]).includes("fixture"), false);
 });
 
 test("Lifecycle local sources require the configured daemon home and plug-in profile", () => {
@@ -101,7 +129,7 @@ test("gateway performance scope counts two stream candidates independently of fo
   }, "thread", 100, "cchp");
   assert.deepEqual(reading.ttft, { source: "cchp", observedAt: 100, sampleAt: 2, requestId: "second",
     state: "ready", value: 600, basis: "最近 2 条流式请求中最近完成" });
-  assert.deepEqual(reading.tps, { ...reading.ttft, value: 50 });
+  assert.deepEqual(reading.tps, { ...reading.ttft, value: 50, basis: "最近 2 条流式请求中最近完成 · 按首字节计时" });
   assert.deepEqual(reading.cost, { source: "cchp", observedAt: 100, state: "partial",
     value: [{ currency: "CRED", amount: "4" }] });
 });
@@ -200,6 +228,88 @@ test("Codex advances bounded history through long appends and rechecks a replace
     await writeFile(replacement, header + usage);
     await rename(replacement, path);
     assert.equal(count(await read()), 0);
+  } finally { await rm(home, { recursive: true }); }
+});
+
+test("Codex rejects replaced open files and out-of-order checkpoint publications", async ({ mock }) => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-codex-replaced-"));
+  try {
+    await mkdir(join(home, "sessions"));
+    const path = join(home, "sessions", "thread.jsonl");
+    const replacement = join(home, "sessions", "new.jsonl");
+    const record = (type: string, payload: object) =>
+      JSON.stringify({ timestamp: "2026-12-30T01:00:00Z", type, payload }) + "\n";
+    const header = record("session_meta", { id: "replaced-thread" });
+    await writeFile(path, header + record("compacted", { window_number: 1 }));
+    await writeFile(replacement, header);
+    const db = new DatabaseSync(join(home, "state_5.sqlite"));
+    try {
+      db.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, archived INT)");
+      db.prepare("INSERT INTO threads VALUES (?, ?, 0)").run("replaced-thread", path);
+    } finally { db.close(); }
+    const probe = await open(path);
+    const prototype = Object.getPrototypeOf(probe);
+    const original = prototype.stat;
+    await probe.close();
+    let calls = 0;
+    mock.method(prototype, "stat", async function (this: typeof probe, ...args: unknown[]) {
+      if (++calls === 2) await rename(replacement, path);
+      return original.apply(this, args);
+    });
+    const result = await readCodex(home, "replaced-thread", new AbortController().signal);
+    assert.equal(result.compactions?.state, "waiting");
+    mock.restoreAll();
+    const current = await readCodex(home, "replaced-thread", new AbortController().signal);
+    assert.deepEqual(current.compactions && "value" in current.compactions && current.compactions.value, 0);
+    await appendFile(path, record("compacted", { window_number: 1 }));
+    let ready!: () => void;
+    const atFinal = new Promise<void>(done => { ready = done; });
+    let release!: () => void;
+    const delayed = new Promise<void>(done => { release = done; });
+    calls = 0;
+    mock.method(prototype, "stat", async function (this: typeof probe, ...args: unknown[]) {
+      const result = await original.apply(this, args);
+      if (++calls === 2) { ready(); await delayed; }
+      return result;
+    });
+    const oldRead = readCodex(home, "replaced-thread", new AbortController().signal);
+    await atFinal;
+    const newer = await readCodex(home, "replaced-thread", new AbortController().signal);
+    release();
+    assert.equal(newer.compactions && "value" in newer.compactions && newer.compactions.value, 1);
+    assert.equal((await oldRead).compactions?.state, "waiting");
+  } finally {
+    mock.restoreAll();
+    await rm(home, { recursive: true });
+  }
+});
+
+test("Codex continues a log larger than its read budget without calling a sample-free tail an empty thread", async () => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-codex-budget-"));
+  try {
+    await mkdir(join(home, "sessions"));
+    const path = join(home, "sessions", "thread.jsonl");
+    const event = (type: string, payload: object) =>
+      JSON.stringify({ timestamp: "2026-12-30T01:00:00Z", type, payload }) + "\n";
+    const db = new DatabaseSync(join(home, "state_5.sqlite"));
+    try {
+      db.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT, archived INT)");
+      db.prepare("INSERT INTO threads VALUES (?, ?, 0)").run("budget-thread", path);
+    } finally { db.close(); }
+    await writeFile(path, event("session_meta", { id: "budget-thread" }) + event("event_msg", {
+      type: "token_count", info: { total_token_usage: { input_tokens: 222, output_tokens: 33, cached_input_tokens: 111 } },
+    }));
+    const filler = event("response_item", { text: "x".repeat(40 * 1024) }).repeat(26);
+    for (let i = 0; i < 65; i++) await appendFile(path, filler);
+    const signal = new AbortController().signal;
+    const first = await readCodex(home, "budget-thread", signal);
+    assert.equal(first.input?.state, "waiting");
+    assert.equal(first.compactions?.state, "waiting");
+    const completed = await readCodex(home, "budget-thread", signal);
+    assert.equal(completed.input && "value" in completed.input && completed.input.value, 222);
+    assert.equal(completed.compactions && "value" in completed.compactions && completed.compactions.value, 0);
+    await appendFile(path, '{"timestamp":"2026-12-30T01:00:00Z","type":"event_msg","payload":{"type":"token_count",invalid}\n');
+    assert.equal((await readCodex(home, "budget-thread", signal)).input?.state, "error");
   } finally { await rm(home, { recursive: true }); }
 });
 
@@ -335,6 +445,7 @@ test("CCHP totals the session beyond three pages and refreshes performance betwe
   assert.equal(pages, 5);
   assert.deepEqual(first.cost, {
     source: "cchp", observedAt: 60_000, state: "ready",
+    basis: "按请求查询上界筛选，金额为扫描时已结算值",
     value: [{ currency: "CRED", amount: "5" }],
   });
   clock += 15_000;
@@ -343,7 +454,7 @@ test("CCHP totals the session beyond three pages and refreshes performance betwe
   assert.deepEqual(second.cost, first.cost);
   assert.equal("value" in second.ttft! && second.ttft.value, clock);
   assert.equal(second.ttft?.state, "ready");
-  assert.equal(second.tps && "basis" in second.tps && second.tps.basis, "已查请求中最近完成");
+  assert.equal(second.tps && "basis" in second.tps && second.tps.basis, "已查请求中最近完成 · 按首字节计时");
   clock += 45_000;
   const next = await read("thread", signal);
   assert.equal(next.cost && "observedAt" in next.cost && next.cost.observedAt, clock);
@@ -398,7 +509,7 @@ test("CCHP resumes billing past 2,000 requests and checks the newest stream sepa
   const final = await read("thread", signal);
   assert.deepEqual(deepPages, [...Array.from({ length: 10 }, (_, i) => i * 200), 2000, 2000]);
   assert.deepEqual(final.cost, { source: "cchp", observedAt: clock, sampleAt: 60_000, state: "stale",
-    basis: "金额截至本轮账本扫描起点",
+    basis: "按请求查询上界筛选，本轮金额扫描较早",
     value: [{ currency: "CRED", amount: "2030" }] });
   assert.equal(final.ttft && "value" in final.ttft && final.ttft.value, 1234);
   assert.equal(final.ttft?.state, "stale");
@@ -414,7 +525,43 @@ test("CCHP ends pagination on the final page while the amount stays partial", as
     ] } }), () => 2);
   const { cost } = await reader("thread", new AbortController().signal);
   assert.deepEqual(cost, { source: "cchp", observedAt: 2, state: "partial",
+    basis: "按请求查询上界筛选，金额为扫描时已结算值",
     value: [{ currency: "CRED", amount: "2.5" }] });
+});
+
+test("a lower-bound first page cannot be promoted to full coverage by an unmarked final page", async () => {
+  const reader = createCchpReader({ baseUrl: "https://gateway.invalid", token: "fixture-key", apiKeyId: "key" },
+    async input => {
+      const first = !new URL(String(input)).searchParams.has("cursor");
+      return Response.json({ page: { nextCursor: first ? "next" : null,
+        totalIsLowerBound: first ? true : undefined, items: [{
+          requestId: first ? "a" : "b", sessionId: "thread", apiKeyId: "key",
+          completedAt: new Date(1000).toISOString(), streaming: true, status: "succeeded",
+          ttftMs: 4, tpsMilli: 5000, tpsBasis: "ttfb", adjustedCostUnits: 10000000000,
+        }] } });
+    }, () => 2000);
+  const result = await reader("thread", new AbortController().signal);
+  assert.equal(result.cost?.state, "partial");
+  assert.equal(result.ttft?.state, "waiting");
+  assert.equal(result.tps?.state, "waiting");
+});
+
+test("performance age follows successful stream candidates, including same-time incomplete measurements", async () => {
+  const complete = { requestId: "a", sessionId: "thread", apiKeyId: "key",
+    completedAt: new Date(1000).toISOString(), streaming: true, status: "succeeded",
+    ttftMs: 4, tpsMilli: 5000, tpsBasis: "ttfb", adjustedCostUnits: 1 };
+  for (const [extra, state] of [
+    [{ requestId: "z", streaming: false, completedAt: new Date(1500).toISOString() }, "ready"],
+    [{ requestId: "z", status: "failed", completedAt: new Date(1500).toISOString() }, "ready"],
+    [{ requestId: "b", tpsMilli: null }, "stale"],
+  ] as const) {
+    const reader = createCchpReader({ baseUrl: "https://gateway.invalid", token: "fixture-key", apiKeyId: "key" },
+      async () => Response.json({ page: { nextCursor: null, items: [complete, { ...complete, ...extra }] } }), () => 2000);
+    const result = await reader("thread", new AbortController().signal);
+    assert.equal(result.ttft?.state, state);
+    assert.equal(result.ttft?.requestId, "a");
+    assert.match(result.tps?.basis ?? "", /按首字节计时/);
+  }
 });
 
 test("CCHP retains a verified pair without promoting an incomplete scan when historical pages fail", async () => {
@@ -567,6 +714,7 @@ test("CCHP resumes validated pages after server and transport failures but disca
   assert.deepEqual(pages, ["start", "next", "next", "next"]);
   const complete = (await reader("thread", signal)).cost;
   assert.deepEqual(complete, { source: "cchp", state: "ready", observedAt: 2,
+    basis: "按请求查询上界筛选，金额为扫描时已结算值",
     value: [{ amount: "2", currency: "CRED" }] });
   assert.deepEqual(pages.slice(-2), ["start", "next"]);
 });

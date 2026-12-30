@@ -24,7 +24,9 @@ function withPrevious(snapshot: SessionDisplay, previous: Retained, sameSession 
   let retainedFixture = false;
   for (const id of sessionMetricIds) {
     if (id === "ttft" || id === "tps") continue;
-    const own = previous.metrics[id];
+    const cached = previous.metrics[id];
+    const own = metrics[id].sourceBinding !== undefined && cached?.sourceBinding !== metrics[id].sourceBinding
+      ? undefined : cached;
     const prior = own ?? (transient(metrics[id].state) ? transition?.metrics[id] : undefined);
     if (keepPrevious(metrics[id].state, sameSession) && prior) {
       metrics[id] = { ...prior, state: "stale" };
@@ -35,7 +37,8 @@ function withPrevious(snapshot: SessionDisplay, previous: Retained, sameSession 
   const requestId = metrics.ttft.requestId;
   const complete = requestId !== undefined && metrics.tps.requestId === requestId &&
     pair.every(id => "value" in metrics[id]);
-  const ownPair = pair.every(id => previous.metrics[id]);
+  const ownPair = pair.every(id => previous.metrics[id] && (metrics[id].sourceBinding === undefined ||
+    metrics[id].sourceBinding === previous.metrics[id]?.sourceBinding));
   const priorPair = ownPair ? previous : transition;
   const mayRetain = pair.every(id => keepPrevious(metrics[id].state, sameSession && ownPair) ||
     "value" in metrics[id]);
@@ -50,6 +53,13 @@ function withPrevious(snapshot: SessionDisplay, previous: Retained, sameSession 
   return { ...snapshot, metrics, fixture: snapshot.fixture || retainedFixture,
     ...(snapshot.activeTaskDirectory === undefined && task !== undefined &&
       { activeTaskDirectory: task, activeTaskDirectoryStale: true as const }) };
+}
+
+export function retainSessionDisplay(snapshot: SessionDisplay, previous: SessionDisplay): SessionDisplay {
+  const metrics = Object.fromEntries(
+    Object.entries(previous.metrics).filter(([, value]) => "value" in value)) as Retained["metrics"];
+  return withPrevious(snapshot, { metrics: {} }, false,
+    { metrics, task: previous.activeTaskDirectory, fixture: previous.fixture });
 }
 
 export function createSession(read: () => Promise<SessionSnapshot>, clock = Date.now, binding?: string) {
@@ -92,6 +102,16 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
   }
 
   function publish(snapshot: SessionSnapshot) {
+    if (["cost", "ttft", "tps"].some(id => {
+      const metric = snapshot.metrics[id as SessionMetricId];
+      return metric.sourceBinding !== undefined && metric.sourceBinding !== trusted.metrics[id as SessionMetricId]?.sourceBinding;
+    })) {
+      transition = { metrics: { ...transition?.metrics, ...trusted.metrics }, task: trusted.task, fixture: trusted.fixture };
+      for (const id of ["cost", "ttft", "tps"] as const) {
+        if (snapshot.metrics[id].sourceBinding !== undefined &&
+            snapshot.metrics[id].sourceBinding !== trusted.metrics[id]?.sourceBinding) delete trusted.metrics[id];
+      }
+    }
     if (sessionMetricIds.every(id => snapshot.metrics[id].state === "unlinked" || snapshot.metrics[id].state === "forbidden"))
       linked = false;
     else if (sessionMetricIds.some(id => "value" in snapshot.metrics[id] || snapshot.metrics[id].state === "no-records")) linked = true;

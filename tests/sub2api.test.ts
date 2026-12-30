@@ -21,8 +21,8 @@ function source() {
     let data;
     if (url.pathname.endsWith("/quota")) data = {
       fetched_at: Math.floor(now / 1000), plan_type: "pro",
-      rate_limit: { primary_window: { limit_window_seconds: 18000, used_percent: 20, reset_at: now / 1000 + 3600 },
-        secondary_window: { limit_window_seconds: 604800, used_percent: 42, reset_at: now / 1000 + 86400 } },
+      rate_limit: { primary_window: { limit_window_seconds: 18000, used_percent: 20, reset_at: Math.floor(now / 1000) + 3600 },
+        secondary_window: { limit_window_seconds: 604800, used_percent: 42, reset_at: Math.floor(now / 1000) + 86400 } },
       rate_limit_reset_credits: { available_count: 0, credits: [] },
     };
     else if (url.pathname.endsWith("/stats")) data = {
@@ -106,6 +106,58 @@ test("Sub2API missing or replaced grants cannot inherit the old binding", async 
   assert("binding" in first && "binding" in changed);
   assert.notEqual(first.binding, changed.binding);
   assert.equal(upstream.calls.length, 0);
+});
+
+test("a late quota denial invalidates concurrent statistics and remains visible to status probes until reverified", async () => {
+  const upstream = source();
+  let denyQuota!: () => void;
+  const quotaWait = new Promise<void>(done => { denyQuota = done; });
+  let finishStats!: () => void;
+  const statsWait = new Promise<void>(done => { finishStats = done; });
+  let quotaDenied = false;
+  let delayStats = false;
+  const reader = createAccountReader(async () => config, async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/quota") && !quotaDenied) {
+      await quotaWait; quotaDenied = true;
+      return new Response(null, { status: 403 });
+    }
+    if (delayStats && path.endsWith("/stats")) await statsWait;
+    return upstream.fetcher(input, init);
+  }, upstream.clock);
+  const signal = new AbortController().signal;
+  const first = await reader(signal);
+  assert.equal(first.state, "enabled", "slow quota must not hold the ordinary statistics response");
+  upstream.advance();
+  delayStats = true;
+  const second = reader(signal);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  denyQuota();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  finishStats();
+  assert.equal((await second).state, "forbidden");
+  assert.equal((await reader(signal, true)).state, "forbidden");
+  upstream.advance();
+  delayStats = false;
+  assert.equal((await reader(signal)).state, "enabled");
+  assert.equal((await reader(signal, true)).state, "available");
+});
+
+test("an empty or duplicated statistics date history cannot certify a current-day aggregate", async () => {
+  for (const history of [[], [{ date: "2026-12-25" }, { date: "2026-12-25" }]]) {
+    const upstream = source();
+    const reader = createAccountReader(async () => config, async (input, init) => {
+      const response = await upstream.fetcher(input, init);
+      if (!new URL(String(input)).pathname.endsWith("/stats")) return response;
+      const payload = await response.json();
+      payload.data.history = history;
+      return Response.json(payload);
+    }, upstream.clock);
+    const result = await reader(new AbortController().signal);
+    assert(result.state === "enabled");
+    assert.equal(result.today.state, "error");
+    assert.equal(result.today.data, undefined);
+  }
 });
 
 test("Sub2API slow quota does not block statistics and later publishes the quota", async () => {

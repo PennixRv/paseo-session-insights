@@ -67,7 +67,8 @@ export function projectGateway(raw: unknown, threadId: string, observedAt: numbe
   )[0];
   const requestInfo = { source, observedAt, sampleAt: latest?.completedAt, requestId: latest?.id };
   const scope = data.complete ? "已查请求中最近完成" : `最近 ${new Set(candidates.map(row => row.id)).size} 条流式请求中最近完成`;
-  const timingBasis = latest?.basis === "ttft" ? "按首 token 计时" : undefined;
+  const timingBasis = latest?.basis === "ttft" ? "按首 token 计时" :
+    latest?.basis === "ttfb" ? "按首字节计时" : undefined;
   const totals = new Map<string, bigint>();
   const seen = new Map<string, string>();
   let pending = false;
