@@ -20,6 +20,7 @@ import { observeAgentDirectory } from "./client/directory.ts";
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
   const footerDisplay = createSessionDisplay();
+  let footerHasSession = false;
   const entries = new Map<string, SessionBinding & { session: InsightSession }>();
   let directoryReady = false;
   const getEntry = (id: string) => entries.get(id);
@@ -61,7 +62,8 @@ export default function contribute(client: PluginClientContext) {
     const workspaceName = useWorkspace(agent?.workspace ?? "", workspace => workspace.title?.trim() || workspace.name);
     const hasSession = !!entry && !!agent && agent.provider === "codex" &&
       sameTarget(entry, agent.hostId, { agentId: agent.id, workspaceId: agent.workspaceId });
-    const showSession = hasSession || (!eligible && focused?.context === "agent" && focused.agent.provider === "codex");
+    if (focused) footerHasSession = focused.context === "agent" && focused.agent.provider === "codex";
+    const showSession = hasSession || footerHasSession;
     const enabled = account?.state !== "disabled";
     const showCopilot = copilotReading?.state !== "disabled";
     const compactPair = compact && enabled;
