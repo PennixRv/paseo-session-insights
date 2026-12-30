@@ -273,10 +273,38 @@ test("only the consumed execution turn supplies a delegation clock", async () =>
     assert.deepEqual(current.execution, { startedAt, elapsedMs: 754_000 });
     assert.ok(!("executionTurnId" in current));
     assert.equal((await project({ ...turn, turnId: "newer" })).execution, undefined);
+    assert.equal((await project({ ...turn, turnId: "newer" })).stage, "blocked");
     assert.equal((await project()).execution, undefined);
+    assert.equal((await project()).stage, "blocked");
   } finally {
     Date.now = now;
   }
+});
+
+test("consumed implementation is running only with its actual controlled native turn", async () => {
+  const controlled = { turnId: "controlled", startedAt: "2026-12-28T06:35:08Z" };
+  for (const status of ["idle", "error", "closed", "running"]) {
+    const read = createCollaborationReader(async () => start, async () => ({
+      ...delegation, rows: [{ ...delegation.rows[0], stage: "running", executionTurnId: controlled.turnId }],
+    }), new AbortController().signal);
+    const active = status === "running" ? controlled : undefined;
+    const result = await read(fakePaseo(() => attempt, status, active), target, "delegation");
+    assert.equal(result.delegation.rows[0].stage, status === "running" ? "running" :
+      status === "closed" ? "reconciling" : "blocked");
+    assert.equal(result.delegation.counts.running, status === "running" ? 1 : 0);
+  }
+});
+
+test("a reuse label transfer during controller readback removes the old conversation", async () => {
+  let label = attempt;
+  let reads = 0;
+  const read = createCollaborationReader(async () => start, async () => {
+    if (++reads === 2) label = "3".repeat(32);
+    return delegation;
+  }, new AbortController().signal);
+  const result = await read(fakePaseo(() => label), target, "delegation");
+  assert.equal(result.delegation.rows[0].conversation, null);
+  assert.equal(result.delegation.coverage, "partial");
 });
 
 test("two callers share a read; a replaced attempt cannot open its old conversation", async () => {

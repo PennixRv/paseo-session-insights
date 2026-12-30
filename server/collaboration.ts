@@ -43,6 +43,11 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
   const seen = new Set<string>();
   const candidates: { candidate: DelegationActivityRow; agentId: string; workspaceId: string; control: string; executionTurnId?: string }[] = [];
   let coverage = view.coverage;
+  function changeStage(candidate: DelegationActivityRow, stage: DelegationActivityRow["stage"]) {
+    counts[candidate.stage]--;
+    candidate.stage = stage;
+    counts[stage]++;
+  }
   for (const raw of view.rows) {
     const parsed = delegationSourceRow.safeParse(raw);
     if (!parsed.success) { coverage = "partial"; continue; }
@@ -53,21 +58,35 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
     const stage = reconciling ? "reconciling" : row.stage;
     counts[stage]++;
     rows.push({ ...row, agentId: null, workspaceId: null, childId, binding, stage, conversation: null });
-    if (serverId !== subject.serverId || !row.agentId || !row.workspaceId || !row.attempt || row.archived) continue;
     const candidate = rows[rows.length - 1];
+    if (serverId !== subject.serverId || !row.agentId || !row.workspaceId || !row.attempt || row.archived) {
+      if (candidate.stage === "running") {
+        changeStage(candidate, "blocked");
+        coverage = "partial";
+      }
+      continue;
+    }
     candidates.push({ candidate, agentId: row.agentId, workspaceId: row.workspaceId, control, executionTurnId });
   }
   async function authorize() {
     for (let check = candidates.shift(); check; check = candidates.shift()) {
       const { candidate, agentId, workspaceId, control } = check;
+      const executionUnverified = () => {
+        if (candidate.stage === "running") changeStage(candidate, "blocked");
+        coverage = "partial";
+      };
       try {
         const handle = agents.ref(agentId);
-        if (handle.address.serverId !== subject.serverId || handle.address.agentId !== agentId) continue;
+        if (handle.address.serverId !== subject.serverId || handle.address.agentId !== agentId) {
+          executionUnverified(); continue;
+        }
         const observed = (await handle.refresh())?.agent;
         if (observed?.id !== agentId || observed.workspaceId !== workspaceId ||
             observed.labels?.["trellis.control"] !== control ||
             observed.labels["trellis.child"] !== candidate.childId ||
-            observed.labels["trellis.attempt"] !== candidate.attempt) continue;
+            observed.labels["trellis.attempt"] !== candidate.attempt) {
+          executionUnverified(); continue;
+        }
         candidate.archived = Boolean(observed.archivedAt);
         const turn = observed.activeTurn;
         if (candidate.stage === "running" && observed.status === "running" && !candidate.archived &&
@@ -77,15 +96,16 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
           if (startedAt > 0 && startedAt <= now) candidate.execution = { startedAt, elapsedMs: now - startedAt };
         }
         if (observed.status === "closed" && (candidate.stage === "running" || candidate.stage === "preparing" || candidate.stage === "pending")) {
-          counts[candidate.stage]--;
-          candidate.stage = "reconciling";
-          counts.reconciling++;
+          changeStage(candidate, "reconciling");
+        } else if (candidate.stage === "running" &&
+            (candidate.archived || observed.status !== "running" || turn?.turnId !== check.executionTurnId || !check.executionTurnId)) {
+          changeStage(candidate, "blocked");
         }
         if (!candidate.archived) candidate.conversation = {
           agentId, workspaceId, closed: observed.status === "closed",
         };
       } catch {
-        coverage = "partial";
+        executionUnverified();
       }
     }
   }
@@ -132,7 +152,8 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
         if (verified?.owner === initial.thread && verified.serverId === initial.serverId &&
             verified.controller === projection.controller) {
           if (verified.coverage === source.coverage && verified.more === source.more &&
-              JSON.stringify(verified.rows) === JSON.stringify(source.rows)) result.delegation = projection;
+              JSON.stringify(verified.rows) === JSON.stringify(source.rows))
+            result.delegation = await delegation(verified, initial, paseo.agents);
           else {
             result.delegation.controller = verified.controller;
             result.delegation.coverage = "partial";
