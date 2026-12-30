@@ -429,6 +429,22 @@ test("changed controller thread discards both projections and never exposes stal
   assert.equal(result.teamwork.coverage, "unavailable");
 });
 
+test("the final publication rejects root or server changes during the last delegation readback", async () => {
+  for (const change of [{ root: "/different-project" }, { serverId: "replacement-host" }]) {
+    let subject = start;
+    let calls = 0;
+    const read = createCollaborationReader(async () => subject, async () => {
+      if (++calls === 2) subject = { ...start, ...change };
+      return delegation;
+    }, new AbortController().signal);
+    const result = await read(fakePaseo(() => attempt), target, "delegation");
+    assert.equal(calls, 2);
+    assert.equal(result.thread, null);
+    assert.deepEqual(result.delegation.rows, []);
+    assert.equal(result.delegation.coverage, "unavailable");
+  }
+});
+
 test("two mounted pills and the panel share the observer and hidden reads cannot publish", async () => {
   let resolve!: (value: ReturnType<typeof unavailableCollaboration>) => void;
   let calls = 0;

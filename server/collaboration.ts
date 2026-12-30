@@ -125,9 +125,6 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
       ]);
       if (signal.aborted) return unavailableCollaboration(initial.thread);
       const result = unavailableCollaboration(initial.thread);
-      const final = await resolve(paseo, target).catch(() => undefined);
-      if (signal.aborted || final === undefined) return result;
-      if (binding(final) !== binding(initial)) return unavailableCollaboration(null);
       if (delegated.status === "fulfilled" && delegated.value) {
         const { source, projection } = delegated.value;
         // Recheck the controller even if its rows grant no conversation action.
@@ -149,6 +146,9 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
         }
       }
       if (team.status === "fulfilled" && team.value) result.teamwork = team.value;
+      const final = await resolve(paseo, target).catch(() => undefined);
+      if (signal.aborted || final === undefined) return unavailableCollaboration(initial.thread);
+      if (binding(final) !== binding(initial)) return unavailableCollaboration(null);
       return collaborationOutput.parse(result);
     })().finally(() => {
       if (readDelegated) delegationReaders--;
