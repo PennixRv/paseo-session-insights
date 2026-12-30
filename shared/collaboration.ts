@@ -25,6 +25,7 @@ export const teamworkRow = z.object({
     codexSessionId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
     resumedFrom: z.object({ batch: id, attempt: id }).strict().optional(),
     report: z.enum(["missing", "invalid", "awaiting_review", "accepted", "unknown"]).optional(),
+    capacityRetired: z.literal(true).optional(),
     failure: z.enum(["capacity", "transport", "rate_limit", "unavailable", "policy", "permission", "unknown"]).optional(),
     termination: z.literal("execution_budget_elapsed").optional(),
     endedAt: stamp.optional(),

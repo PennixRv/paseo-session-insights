@@ -4,7 +4,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { observeCollaboration } from "../client/collaboration-state.ts";
 import { activityCoverage, collaborationPill, delegationRowKey, delegationStages, executionText, historyLabel, lastVerifiedActivity, newTeamworkFailures, selectedDelegationRow, teamworkPanelRows, teamworkRowText, teamworkStages } from "../client/collaboration-presentation.ts";
 import { createCollaborationReader } from "../server/collaboration.ts";
-import { unavailableCollaboration } from "../shared/collaboration.ts";
+import { teamworkRow, unavailableCollaboration } from "../shared/collaboration.ts";
 
 const target = { agentId: "controller", workspaceId: "parent" };
 const start = { root: "/project", serverId: "host", thread: "thread" };
@@ -365,6 +365,34 @@ test("unknown rows do not erase known Teamwork activity or history", async () =>
   assert.deepEqual(result.teamwork.history, [terminal]);
   assert.equal(result.teamwork.historyMore, true);
   assert.equal(result.teamwork.counts.awaiting_review, 1);
+});
+
+test("verified retired-capacity rows survive mixed activity without relaxing unknown fields", async () => {
+  const base = { scope: "project", project: "p", channel: "channel", generation: "gen",
+    revision: 10, batch: "batch", assignment: "work", member: "reviewer", attempt: "a" };
+  const running = { ...base, state: "running", execution: { startedAt: 10, elapsedMs: 90 } };
+  const retired = { ...base, assignment: "old", state: "settled_failed", capacityRetired: true };
+  assert.equal(teamworkRow.safeParse({ ...retired, capacityRetired: false }).success, false);
+  assert.equal(teamworkRow.safeParse({ ...retired, unsupported: true }).success, false);
+  const team = {
+    ...unavailableCollaboration(start.thread).teamwork, version: 2, owner: start.thread,
+    coverage: "complete", activeCoverage: "complete", historyCoverage: "complete",
+    rows: [retired, running],
+    counts: { ...unavailableCollaboration(start.thread).teamwork.counts, running: 1, settled_failed: 1 },
+    history: [retired], historyMore: false,
+  };
+  const read = createCollaborationReader(async () => start, async () => team, new AbortController().signal);
+  const result = await read(fakePaseo(() => attempt), target, "teamwork");
+  assert.equal(result.teamwork.coverage, "complete");
+  assert.equal(result.teamwork.activeCoverage, "complete");
+  assert.deepEqual(result.teamwork.rows, [retired, running]);
+  assert.deepEqual(result.teamwork.history, [retired]);
+  assert.equal(result.teamwork.counts.running, 1);
+  assert.equal(result.teamwork.counts.settled_failed, 1);
+  const partial = createCollaborationReader(async () => start, async () => ({
+    ...team, coverage: "partial", activeCoverage: "partial",
+  }), new AbortController().signal);
+  assert.equal((await partial(fakePaseo(() => attempt), target, "teamwork")).teamwork.activeCoverage, "partial");
 });
 
 test("a changed review stage cannot remain visible as the earlier candidate", async () => {
