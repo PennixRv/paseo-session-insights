@@ -110,6 +110,7 @@ export function installCollaboration(
     const [historyBatch, setHistoryBatch] = useState<string>();
     const [historyPage, setHistoryPage] = useState<{ number: number; thread: string; binding: SessionBinding;
       batch?: string; rows: TeamworkActivityRow[];
+      delegationRows?: DelegationActivityRow[]; controller?: string | null;
       more: boolean; coverage: "complete" | "partial" | "unavailable" }>();
     const [readingHistory, setReadingHistory] = useState(false);
     const historyRequest = useRef(0);
@@ -120,7 +121,12 @@ export function installCollaboration(
     const restoredPosition = useRef(false);
     const liveness = useRef(true);
     const pressing = useRef(false);
-    const selected = selectedDelegationRow(delegation, selection);
+    const page = historyPage && historyPage.binding === entry && historyPage.thread === entry?.runtimeId &&
+      historyPage.batch === historyBatch &&
+      (kind !== "delegation" || historyPage.controller === delegation?.controller) ? historyPage : undefined;
+    const displayedDelegation = delegation && page?.delegationRows
+      ? { ...delegation, rows: page.delegationRows } : delegation;
+    const selected = selectedDelegationRow(displayedDelegation, selection);
     const toast = useToast();
     const { height } = useWindowDimensions();
     const grid = useMetricGrid(theme);
@@ -152,6 +158,9 @@ export function installCollaboration(
       listOffset.current = 0;
     }, [observer, props.historyPage, props.position]);
     useEffect(() => {
+      if (kind === "delegation" && props.historyPage && entry?.runtimeId) void showHistoryPage(1);
+    }, [observer, props.historyPage, entry, kind]);
+    useEffect(() => {
       if (close && !history && liveVerified && current?.value &&
           !collaborationPill(kind, current.value, false, true)) close(false);
     }, [close, current?.value, history, kind, liveVerified]);
@@ -169,7 +178,7 @@ export function installCollaboration(
 
     async function open(row: DelegationActivityRow, evidence = false) {
       if (pressing.current) return;
-      if (evidence || !row.conversation || !observer || !liveVerified) {
+      if (evidence || !row.conversation || !observer || !listVerified) {
         setSelection({ key: dKey(row), controller: delegation?.controller ?? null });
         return;
       }
@@ -178,6 +187,7 @@ export function installCollaboration(
       try {
         const checked = await client.rpc(collaborationRpc, {
           agentId: props.agentId, workspaceId: props.workspaceId, kind: "delegation", fresh: true,
+          ...(history ? { historyPage: page?.number ?? 1 } : {}),
         });
         if (!liveness.current || getEntry(props.agentId) !== entry) return;
         const verified = checked.delegation;
@@ -220,14 +230,29 @@ export function installCollaboration(
 
     async function showHistoryPage(number: number, batch = historyBatch) {
       if (number < 1 || readingHistory || !online || !entry?.runtimeId) return;
-      if (number === 1 && !batch) { setHistoryPage(undefined); return; }
+      if (kind === "teamwork" && number === 1 && !batch) { setHistoryPage(undefined); return; }
       setReadingHistory(true);
       const request = ++historyRequest.current;
       try {
         const result = await client.rpc(collaborationRpc, {
-          agentId: props.agentId, workspaceId: props.workspaceId, kind: "teamwork", historyPage: number, historyBatch: batch,
+          agentId: props.agentId, workspaceId: props.workspaceId, kind, historyPage: number,
+          ...(kind === "teamwork" && batch ? { historyBatch: batch } : {}),
         });
         if (!liveness.current || historyRequest.current !== request || getEntry(props.agentId) !== entry) return;
+        if (kind === "delegation") {
+          if (result.thread !== entry.runtimeId || result.delegation.controller !== delegation?.controller ||
+              observer?.get().value?.delegation.controller !== delegation?.controller ||
+              result.delegation.rows.some(row => !dDone(row))) {
+            setMessage("暂时无法读取这一页历史。");
+            return;
+          }
+          setMessage("");
+          setHistoryPage({ number, thread: result.thread, binding: entry, rows: [],
+            delegationRows: result.delegation.rows, controller: result.delegation.controller,
+            more: result.delegation.more, coverage: result.delegation.coverage });
+          list.current?.scrollTo({ y: 0, animated: false });
+          return;
+        }
         if (result.thread !== entry.runtimeId || !result.teamwork.history ||
             batch && result.teamwork.history.some(row => tBatch(row) !== batch)) {
           setMessage("暂时无法读取这一页历史。");
@@ -245,9 +270,7 @@ export function installCollaboration(
       }
     }
 
-    const dRows = delegation?.rows ?? [];
-    const page = historyPage?.binding === entry && historyPage?.thread === entry?.runtimeId &&
-      historyPage?.batch === historyBatch ? historyPage : undefined;
+    const dRows = (history ? displayedDelegation?.rows : delegation?.rows) ?? [];
     const tRows = (history ? page?.rows ?? (historyBatch ? [] : team?.history ?? team?.rows) : team?.rows) ?? [];
     const historyAction = historyLabel(kind, current?.value, history);
     const switchList = historyAction && <TrackButton label={historyAction} testID="activity-switch"
@@ -258,6 +281,7 @@ export function installCollaboration(
         setHistoryPage(undefined);
         setHistoryBatch(undefined);
         setHistory(!history);
+        if (!history && kind === "delegation") void showHistoryPage(1);
         list.current?.scrollTo({ y: 0, animated: false });
       }} style={rowStyle}>
       <Icon name={history ? "ArrowLeft" : "History"} size={14} color={colors.foregroundMuted} />
@@ -267,10 +291,12 @@ export function installCollaboration(
     const tVisible = teamworkPanelRows(tRows, history).filter(row => !history || !historyBatch || tBatch(row) === historyBatch);
     const tTitles = teamworkDisplayTitles(tVisible);
     const visibleCount = kind === "delegation" ? dVisible.length : tVisible.length;
-    const coverage = history && kind === "teamwork" ?
-      (page || historyBatch ? page?.coverage : team?.historyCoverage) : liveCoverage;
-    const omitted = kind === "delegation" ? delegation?.more : !history && team?.more &&
+    const coverage = history ? kind === "teamwork"
+      ? (page || historyBatch ? page?.coverage : team?.historyCoverage)
+      : page?.coverage ?? delegation?.historyCoverage ?? liveCoverage : liveCoverage;
+    const omitted = kind === "delegation" ? !history && delegation?.more : !history && team?.more &&
       Boolean(team.rows.every(row => !teamworkStages[row.state].terminal));
+    const listVerified = online && !current?.stale && coverage === "complete";
     const verifiedEmpty = !message && !readingHistory && !omitted && visibleCount === 0 && online &&
       !current?.stale && !current?.refreshing && coverage === "complete";
     const canRetry = online && observer && !current?.refreshing && !readingHistory &&
@@ -288,7 +314,7 @@ export function installCollaboration(
       <Text style={timingStyle}>{value.text}</Text>;
     const lineStyle = { flex: 1, minWidth: 0, gap: grid.narrow ? 2 : 8,
       flexDirection: grid.narrow ? "column" as const : "row" as const };
-    const reserveAction = dVisible.some(row => row.conversation && delegation?.controller && liveVerified);
+    const reserveAction = dVisible.some(row => row.conversation && delegation?.controller && listVerified);
 
     return <View onLayout={grid.onLayout} style={{ height: selection ? panelHeight : undefined, maxHeight: panelHeight, minWidth: 0, minHeight: 0, flexShrink: 1 }}>
       {selection && <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border }}>
@@ -326,7 +352,7 @@ export function installCollaboration(
             {message || status}</Text>}
           {canRetry && action("刷新", () => {
             setMessage("");
-            if (history && kind === "teamwork" && (page || historyBatch)) void showHistoryPage(page?.number ?? 1);
+            if (history && (kind === "delegation" || page || historyBatch)) void showHistoryPage(page?.number ?? 1);
             else void observer.refresh();
           }, "RefreshCw")}
         </View>}
@@ -340,18 +366,20 @@ export function installCollaboration(
         {kind === "delegation" ? dVisible.map((row, index) => {
           const key = dKey(row);
           const status = delegationStages[row.stage];
-          const canOpenChat = Boolean(row.conversation && delegation?.controller && liveVerified);
+          const canOpenChat = Boolean(row.conversation && delegation?.controller && listVerified);
           const time = executionText(row.execution, now);
           const details = `${status.label}${row.archived ? "，会话已归档" : ""}，${time.description}`;
           return <View key={key} style={[{ flexDirection: "row", alignItems: "center" }, divider(index, dVisible.length)]}>
             <TrackButton rowRef={element => { if (element) rowRefs.current.set(key, element); else rowRefs.current.delete(key); }}
-              label={`${row.title}，${details}，${canOpenChat ? "打开会话" : "查看工作包证据"}`}
+              label={[row.title, row.packageId && `工作包 ${row.packageId}，尝试 ${row.attempt}`, details,
+                canOpenChat ? "打开会话" : "查看工作包证据"].filter(Boolean).join("，")}
               onPress={() => { void open(row, !canOpenChat); }} testID="delegation-activity-row" busy={opening === key}
               highlight={colors.surface2} style={[rowStyle, { flex: 1 }]}>
-              <StatusMark mark={status.mark} colors={colors} fresh={liveVerified} active={liveVerified && !history && !selection} />
+              <StatusMark mark={status.mark} colors={colors} fresh={listVerified} active={listVerified && !history && !selection} />
               <View style={lineStyle}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={rowTitleStyle}>{row.title}</Text>
+                  {row.packageId && <Text style={[rowTitleStyle, statusTextStyle]}>工作包 {row.packageId} · {row.attempt?.slice(0, 8)}</Text>}
                   {row.archived && <Text style={statusTextStyle}>会话已归档</Text>}
                 </View>
                 {timing(time)}
@@ -394,19 +422,21 @@ export function installCollaboration(
         })}
         {omitted && <Text style={statusTextStyle}>只显示前 128 条记录，仍有其他记录未显示。</Text>}
         {!history && switchList}
-        {kind === "teamwork" && history && (page || !historyBatch && team?.historyMore) &&
+        {history && (page || (kind === "teamwork" ? !historyBatch && team?.historyMore : delegation?.historyMore)) &&
           <View style={[rowStyle, { justifyContent: "space-between" }]}>
             {page && page.number > 1 && !readingHistory && action("上一页", () => { void showHistoryPage(page.number - 1); })}
             <Text accessibilityLiveRegion="polite" style={statusTextStyle}>
               {readingHistory ? "正在读取历史…" : `第 ${page?.number ?? 1} 页`}
             </Text>
-            {(page?.more ?? (!historyBatch && team?.historyMore)) && !readingHistory && action("下一页", () => { void showHistoryPage((page?.number ?? 1) + 1); })}
+            {(page?.more ?? (kind === "teamwork" ? !historyBatch && team?.historyMore : delegation?.historyMore)) &&
+              !readingHistory && action("下一页", () => { void showHistoryPage((page?.number ?? 1) + 1); })}
           </View>}
       </ScrollView>
       {selection && <View style={{ flex: 1, minHeight: 0 }}>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
             {selected && <Text style={statusTextStyle}>{delegationStages[selected.stage].label} · {executionText(selected.execution, now).description}</Text>}
             {selected && <Text selectable style={statusTextStyle}>任务记录：{selected.evidence}</Text>}
+            {selected?.packageId && <Text selectable style={statusTextStyle}>工作包：{selected.packageId}</Text>}
             {selected?.review?.headCommit && <Text selectable style={statusTextStyle}>提交：{selected.review.headCommit}</Text>}
             {selected?.review && <Text style={statusTextStyle}>
               {selected.review.checks} 项检查记录 · {selected.review.limitations} 项限制 · {selected.review.remaining} 项未结

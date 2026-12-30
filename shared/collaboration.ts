@@ -49,13 +49,19 @@ export const teamworkEnvelope = teamworkSource.extend({
 export const delegationSourceRow = delegationRow.extend({
   childId: id, control: binding, binding, serverId: id.nullable(), reconciling: z.boolean(),
   executionTurnId: z.string().min(1).max(512).optional(),
+  packageId: id.optional(),
 }).strict();
 export const delegationSource = z.object({
   version: z.literal(2), owner: id, serverId: id, controller: id.nullable(), observedAt: stamp,
   coverage: z.enum(["complete", "partial"]), rows: z.array(z.unknown()).max(128), more: z.boolean(),
+  activeCoverage: z.enum(["complete", "partial"]).optional(),
+  historyCoverage: z.enum(["complete", "partial"]).optional(),
+  currentMore: z.boolean().optional(), historyMore: z.boolean().optional(),
+  historyPage: z.number().int().min(1).max(10_000).optional(),
 });
 export const delegationActivityRow = delegationRow.omit({ stage: true }).extend({
   childId: id, binding, stage: z.enum(delegationStates),
+  packageId: id.optional(),
   execution,
   conversation: z.object({ agentId: id, workspaceId: id, closed: z.boolean() }).nullable(),
 });
@@ -67,6 +73,7 @@ export const collaborationOutput = z.object({
     coverage, observedAt: stamp, controller: id.nullable(),
     controllerVerified: z.literal(true).optional(),
     counts: delegationCounts, rows: z.array(delegationActivityRow).max(128), more: z.boolean(),
+    historyCoverage: z.enum(["complete", "partial"]).optional(), historyMore: z.boolean().optional(),
   }),
   teamwork: teamworkSource.omit({ version: true, owner: true }).extend({ coverage }),
 });

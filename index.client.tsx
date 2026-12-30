@@ -21,7 +21,7 @@ export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
   const footerDisplay = createSessionDisplay();
   let footerHasSession = false;
-  const entries = new Map<string, SessionBinding & { session: InsightSession }>();
+  const entries = new Map<string, SessionBinding & { session: InsightSession; closed: boolean }>();
   let directoryReady = false;
   const getEntry = (id: string) => entries.get(id);
   const getActionableEntry = (id: string) => {
@@ -172,12 +172,14 @@ export default function contribute(client: PluginClientContext) {
     const root = agent.cwd ?? null;
     const binding = runtimeId ? sessionBindingKey({ ...target, serverId, runtimeId, root }) : undefined;
     const running = agent.status === "running";
+    const closed = agent.status === "closed";
     const existing = entries.get(agent.id);
     if (existing && sameTarget(existing, serverId, { agentId: agent.id, workspaceId: agent.workspaceId })) {
-      if (existing.runtimeId !== runtimeId || existing.root !== root) {
-        const bindingEntry = { ...existing, runtimeId, root };
+      const rebound = existing.runtimeId !== runtimeId || existing.root !== root;
+      if (rebound || existing.closed !== closed) {
+        const bindingEntry = { ...existing, runtimeId, root, closed };
         entries.set(agent.id, bindingEntry);
-        existing.session.invalidate(binding);
+        if (rebound) existing.session.invalidate(binding);
       }
       if (agent.status === "closed") collaboration.remove(agent.id);
       else collaboration.set(entries.get(agent.id) ?? existing);
@@ -190,7 +192,7 @@ export default function contribute(client: PluginClientContext) {
       ...target, expectedThreadId: entries.get(agent.id)?.runtimeId ?? null,
     }), Date.now, binding);
     session.setRunning(running);
-    const entry = { ...target, serverId, session, runtimeId, root };
+    const entry = { ...target, serverId, session, runtimeId, root, closed };
     entries.set(agent.id, entry);
     pill?.add?.(target);
     if (agent.status !== "closed") collaboration.set(entry);

@@ -35,15 +35,16 @@ function teamwork(value: unknown, subject: Subject): Collaboration["teamwork"] {
 }
 
 async function delegation(value: unknown, subject: Subject, agents: Paseo["agents"],
-  signal?: AbortSignal): Promise<Collaboration["delegation"]> {
+  signal?: AbortSignal, historyPage?: number): Promise<Collaboration["delegation"]> {
   const view = delegationSource.parse(value);
-  if (view.owner !== subject.thread || view.serverId !== subject.serverId || !view.controller && view.rows.length)
+  if (view.owner !== subject.thread || view.serverId !== subject.serverId || !view.controller && view.rows.length ||
+      historyPage !== undefined && view.historyPage !== historyPage)
     throw new Error("Delegation ownership differs");
   const rows: DelegationActivityRow[] = [];
   const counts = emptyDelegationCounts();
   const seen = new Set<string>();
   const candidates: { candidate: DelegationActivityRow; agentId: string; workspaceId: string; control: string; executionTurnId?: string }[] = [];
-  let coverage = view.coverage;
+  let coverage = historyPage === undefined ? view.activeCoverage ?? view.coverage : view.historyCoverage ?? view.coverage;
   function changeStage(candidate: DelegationActivityRow, stage: DelegationActivityRow["stage"]) {
     counts[candidate.stage]--;
     candidate.stage = stage;
@@ -112,7 +113,9 @@ async function delegation(value: unknown, subject: Subject, agents: Paseo["agent
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, authorize));
-  return { coverage, observedAt: view.observedAt, controller: view.controller, counts, rows, more: view.more };
+  return { coverage, observedAt: view.observedAt, controller: view.controller, counts, rows,
+    more: historyPage === undefined ? view.currentMore ?? view.more : view.historyMore ?? view.more,
+    historyCoverage: view.historyCoverage, historyMore: view.historyMore };
 }
 
 export function createCollaborationReader(resolve: Resolve, run: Run, signal: AbortSignal) {
@@ -142,11 +145,12 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
     const read = (async () => {
       const initial = await resolve(paseo, target);
       if (!initial || controller.signal.aborted) return unavailableCollaboration(null);
-      const readDelegation = () => run(["task", "delegation", "--thread", initial.thread, "--server-id", initial.serverId, "--activity"],
+      const readDelegation = () => run(["task", "delegation", "--thread", initial.thread, "--server-id", initial.serverId, "--activity",
+        ...(historyPage === undefined ? [] : ["--history-page", String(historyPage)])],
         initial.root, 4_000, controller.signal);
       const [delegated, team] = await Promise.allSettled([
         !readDelegated ? undefined : readDelegation().then(async value => ({
-          source: delegationSource.parse(value), projection: await delegation(value, initial, paseo.agents, controller.signal),
+          source: delegationSource.parse(value), projection: await delegation(value, initial, paseo.agents, controller.signal, historyPage),
         })),
         !readTeam ? undefined : run(["teamwork", "activity", "--owner-session", initial.thread, "--view-version", "2",
           ...(historyPage === undefined ? [] : ["--history-page", String(historyPage)]),
@@ -161,8 +165,11 @@ export function createCollaborationReader(resolve: Resolve, run: Run, signal: Ab
         if (verified?.owner === initial.thread && verified.serverId === initial.serverId &&
             verified.controller === projection.controller) {
           if (verified.coverage === source.coverage && verified.more === source.more &&
+              verified.activeCoverage === source.activeCoverage && verified.historyCoverage === source.historyCoverage &&
+              verified.currentMore === source.currentMore && verified.historyMore === source.historyMore &&
+              verified.historyPage === source.historyPage &&
               JSON.stringify(verified.rows) === JSON.stringify(source.rows))
-            result.delegation = await delegation(verified, initial, paseo.agents, controller.signal);
+            result.delegation = await delegation(verified, initial, paseo.agents, controller.signal, historyPage);
           else {
             result.delegation.controller = verified.controller;
             result.delegation.coverage = "partial";

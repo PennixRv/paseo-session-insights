@@ -122,6 +122,12 @@ export function historyLabel(kind: CollaborationKind, value: Collaboration | und
   const count = kind === "teamwork"
     ? value.teamwork.counts.settled + value.teamwork.counts.settled_failed
     : value.delegation.counts.integrated + value.delegation.counts.retained;
+  if (kind === "delegation" && value.delegation.historyMore !== undefined) {
+    const history = value.delegation;
+    if (history.historyMore || history.historyCoverage !== "complete")
+      return "查看已结束";
+    return count ? `查看已结束（${count}）` : undefined;
+  }
   if (view.coverage !== "complete" || kind === "delegation" && view.more ||
       kind === "teamwork" && value.teamwork.historyCoverage !== "complete")
     return count || view.more ? "查看已结束" : undefined;

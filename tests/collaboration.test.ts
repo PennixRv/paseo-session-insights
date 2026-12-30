@@ -273,6 +273,43 @@ function fakePaseo(getAttempt: () => string, status = "idle", activeTurn?: {turn
   } } } as unknown as PluginHandlerContext["paseo"];
 }
 
+test("delegation history overflow never makes complete current activity uncertain, and pages retain package identity", async () => {
+  const calls: string[][] = [];
+  const reader = createCollaborationReader(async () => start, async args => {
+    calls.push(args);
+    const historyPage = args.includes("--history-page") ? Number(args[args.indexOf("--history-page") + 1]) : undefined;
+    return {
+      ...delegation, more: historyPage === undefined, activeCoverage: "complete", currentMore: false,
+      historyCoverage: "complete", historyMore: historyPage === undefined, historyPage,
+      rows: [{ ...delegation.rows[0], packageId: historyPage ? "earlier-package" : "current-package",
+        ...(historyPage ? { stage: "integrated", agentId: null, workspaceId: null } : {}) }],
+    };
+  }, new AbortController().signal);
+  const paseo = fakePaseo(() => attempt);
+  const current = await reader(paseo, target, "delegation");
+  assert.equal(activityCoverage("delegation", current), "complete");
+  assert.equal(current.delegation.more, false);
+  assert.equal(collaborationPill("delegation", current, false, true)?.parts[0].count, 1);
+  assert.equal(historyLabel("delegation", current, false), "查看已结束");
+  const history = await reader(paseo, target, "delegation", false, 2);
+  assert.equal(history.delegation.coverage, "complete");
+  assert.equal(history.delegation.rows[0].stage, "integrated");
+  assert.equal(history.delegation.rows[0].packageId, "earlier-package");
+  assert.equal(history.delegation.rows[0].conversation, null);
+  assert.equal(history.delegation.more, false);
+  assert.equal(calls.filter(args => args.includes("--history-page")).length, 2);
+  assert.equal(current.delegation.rows[0].packageId, "current-package");
+});
+
+test("an unconfirmed history page cannot become a complete empty delegation view", async () => {
+  const reader = createCollaborationReader(async () => start, async () => ({
+    ...delegation, historyPage: 1, rows: [],
+    activeCoverage: "complete", historyCoverage: "complete", currentMore: false, historyMore: false,
+  }), new AbortController().signal);
+  const view = await reader(fakePaseo(() => attempt), target, "delegation", false, 2);
+  assert.equal(view.delegation.coverage, "unavailable");
+});
+
 test("collaboration identity reads consume capacity and timeout without dispatching late work", async ({ mock }) => {
   mock.timers.enable({ apis: ["setTimeout"] });
   let finish!: (value: typeof start) => void;
