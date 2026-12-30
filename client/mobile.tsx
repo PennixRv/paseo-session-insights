@@ -8,7 +8,7 @@ import type { AccountView } from "./account-state.ts";
 import { copyFocusedSessionId, sameTarget, type SessionBinding } from "./focus.ts";
 import { pillLabel, pillReadingText } from "./pill-label.ts";
 import { quotaIcon, quotaPercent, quotaTone } from "./quota-display.ts";
-import type { InsightSession } from "./session.ts";
+import { createSessionDisplay, type InsightSession } from "./session.ts";
 import { SidebarMetrics, useSessionMetrics } from "./sidebar.tsx";
 import { MetricDivider, MetricText, metricInset, metricSection, metricSheetBottom, useMetricGrid } from "./metric-grid.tsx";
 import { CopilotMetrics, useCopilot } from "./copilot.tsx";
@@ -28,6 +28,7 @@ export function installInsightsPill(
   getActionableEntry: (agentId: string) => Entry | undefined,
 ) {
   const mobile = Platform.OS === "ios" || Platform.OS === "android";
+  const displays = new Map<string, ReturnType<typeof createSessionDisplay>>();
   function useEntry({ agentId, workspaceId, host }: Target & PluginHostProps) {
     const agent = useAgent(agentId);
     const entry = useSyncExternalStore(subscribe, () => getEntry(agentId));
@@ -84,25 +85,29 @@ export function installInsightsPill(
       Component: props => {
         const { entry, codex } = useEntry(props);
         const content = (frame: PluginPopoverProps) => <Summary {...frame} agentId={props.agentId} workspaceId={props.workspaceId} />;
-        if (entry) return <LivePill item={props} session={entry.session} content={content} />;
-        return props.layout.compact && codex
-          ? <Capsule item={props} testID="insights-static-pill" label="查看账号和会话汇总" content={content} parts={[{
-            icon: <Icon icon={quotaIcon(undefined)} size={pillIconSize} color={props.theme.colors.foregroundMuted} />,
-          }]} />
-          : null;
+        return codex ? <LivePill item={props} session={entry?.session} content={content} /> : null;
       },
     });
 
     function LivePill({ item, session, content }: {
-      item: PluginComposerPillItemProps; session: InsightSession; content: (frame: PluginPopoverProps) => React.ReactNode;
+      item: PluginComposerPillItemProps; session?: InsightSession; content: (frame: PluginPopoverProps) => React.ReactNode;
     }) {
       const { host, agentId, workspaceId, theme } = item;
+      const pane = useWorkspaceLayout(workspaceId, state => state.tabs.find(tab =>
+        tab.panelId === "paseo/agent" && tab.params.agentId === agentId)?.paneId);
+      const surface = item.layout.compact ? "compact" : JSON.stringify([workspaceId, pane ?? agentId]);
+      let display = displays.get(surface);
+      if (!display) {
+        display = createSessionDisplay();
+        if (displays.size >= 32) displays.delete(displays.keys().next().value!);
+        displays.set(surface, display);
+      }
       const refresh = useWorkspaceLayout(workspaceId, state => {
         const tabs = state.tabs.filter(tab => tab.panelId === "paseo/agent" && tab.params.agentId === agentId);
         return mobile || !tabs.length || tabs.some(tab =>
           state.focusedTabId === tab.id || state.panes.some(pane => pane.activeTabId === tab.id));
       });
-      const snapshot = useSessionMetrics(session, host.id, refresh);
+      const snapshot = useSessionMetrics(session, host.id, refresh, display);
       const online = useHosts().find(({ serverId }) => serverId === host.id)?.status;
       const connected = online === undefined || online === "online";
       const account = useAccount(accountView, true, connected && refresh);
@@ -126,7 +131,7 @@ export function installInsightsPill(
       }] : [])]} />;
     }
 
-    return { dispose, mobile };
+    return { dispose() { dispose(); displays.clear(); }, mobile };
   }
 
   // Older apps expose the imperative pill, but not the mounted trigger component with visible-tab refresh.

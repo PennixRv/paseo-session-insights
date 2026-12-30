@@ -1,12 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { copyFocusedSessionId, findFocusedAgent, sameTarget, sessionBindingKey, type SessionBinding } from "../client/focus.ts";
-import { createSession, retainSessionDisplay } from "../client/session.ts";
+import { createSession, createSessionDisplay, retainSessionDisplay } from "../client/session.ts";
 import { pillLabel, pillReadingText } from "../client/pill-label.ts";
 import { fixtureSnapshot } from "../server/fixture.ts";
 import { createSnapshotHandler, type Subject } from "../server/snapshot.ts";
 import { formatAccountTime, formatMetric } from "../shared/format.ts";
 import { detailGroups, emptySnapshot, metricIds, sessionMetricIds, sessionSnapshot, sessionSnapshotSchema, snapshotSchema, targetSchema } from "../shared/metrics.ts";
+
+test("a display surface survives composer remounts without sharing trusted values or other panes", () => {
+  const display = createSessionDisplay();
+  const otherPane = createSessionDisplay();
+  const first = createSession(async () => fixtureSnapshot(1));
+  const second = createSession(async () => fixtureSnapshot(2));
+  const ready = sessionSnapshot(fixtureSnapshot(1));
+  ready.metrics.input = { state: "ready", value: 444 };
+  const loading = sessionSnapshot(emptySnapshot("loading"));
+  display(first, ready);
+  const remounted = display(second, loading);
+  assert.equal(remounted.metrics.input.state, "stale");
+  assert.equal("value" in remounted.metrics.input && remounted.metrics.input.value, 444);
+  assert.equal(second.current().metrics.input.state, "loading");
+  assert.equal(otherPane(second, loading).metrics.input.state, "loading");
+  const next = sessionSnapshot(fixtureSnapshot(2));
+  next.metrics.input = { state: "ready", value: 222 };
+  assert.equal(display(second, next).metrics.input, next.metrics.input);
+  assert.equal(display(undefined, loading).metrics.input.state, "stale");
+  const denied = sessionSnapshot(emptySnapshot("forbidden"));
+  assert.equal(display(second, denied).metrics.input.state, "forbidden");
+  assert.equal(display(second, loading).metrics.input.state, "loading");
+  first.dispose();
+  second.dispose();
+});
 
 test("session metrics v2 have no Teamwork fields; old readers retain their original fields", async () => {
   const target = { workspaceId: "workspace", agentId: "agent" };

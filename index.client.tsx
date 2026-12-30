@@ -7,7 +7,7 @@ import { accountCache } from "./client/account-state.ts";
 import { copyFocusedSessionId, findFocusedAgent, sameTarget, sessionBindingKey, type SessionBinding } from "./client/focus.ts";
 import { installCollaboration } from "./client/collaboration.tsx";
 import { installInsightsPill } from "./client/mobile.tsx";
-import { createSession, type InsightSession } from "./client/session.ts";
+import { createSession, createSessionDisplay, type InsightSession } from "./client/session.ts";
 import { SidebarMetrics } from "./client/sidebar.tsx";
 import { sessionInsightsRpc } from "./shared/metrics.ts";
 import { accountRpc } from "./shared/account.ts";
@@ -19,6 +19,7 @@ import { observeAgentDirectory } from "./client/directory.ts";
 
 export default function contribute(client: PluginClientContext) {
   const lifetime = new AbortController();
+  const footerDisplay = createSessionDisplay();
   const entries = new Map<string, SessionBinding & { session: InsightSession }>();
   let directoryReady = false;
   const getEntry = (id: string) => entries.get(id);
@@ -78,7 +79,7 @@ export default function contribute(client: PluginClientContext) {
       <AccountMetrics {...props} reading={account} narrow={narrow} offline={offline} visible={accountVisible}
         headerAccessory={switcher(true)} />;
     const sessionPanel = showSession ? <SidebarMetrics {...props} title={hasSession ? workspaceName : null}
-      session={hasSession ? entry.session : undefined} narrow={narrow} visible={sessionVisible}
+      session={hasSession ? entry.session : undefined} narrow={narrow} visible={sessionVisible} displayFrame={footerDisplay}
       copySessionId={hasSession && props.layout.platform === "web" && entry.runtimeId && eligible && !offline ? () => {
         void copyFocusedSessionId(entry, () => {
           const focused = focusedEntry(props.host.id);

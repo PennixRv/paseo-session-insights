@@ -4,7 +4,7 @@ import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Pressable, View, useWindowDimensions } from "react-native";
 import { formatMetric, stateLabels } from "../shared/format.ts";
 import { detailGroups, emptySnapshot, labels, sessionSnapshot, type SessionMetricId } from "../shared/metrics.ts";
-import { retainSessionDisplay, type InsightSession, type SessionDisplay } from "./session.ts";
+import { createSessionDisplay, type InsightSession, type SessionDisplay } from "./session.ts";
 import { MetricDivider, MetricPair, MetricRow, MetricText, metricFontSize, metricRows, metricSection } from "./metric-grid.tsx";
 
 const shortLabels = {
@@ -16,14 +16,12 @@ const initialSnapshot: SessionDisplay = sessionSnapshot(emptySnapshot("loading")
 const getInitialSnapshot = () => initialSnapshot;
 const subscribeToInitial = () => () => {};
 
-export function useSessionMetrics(session: InsightSession | undefined, hostId: string, visible = true) {
+export function useSessionMetrics(session: InsightSession | undefined, hostId: string, visible = true,
+  displayFrame?: ReturnType<typeof createSessionDisplay>) {
   const snapshot = useSyncExternalStore(session?.subscribe ?? subscribeToInitial, session?.current ?? getInitialSnapshot);
-  const frame = useRef<{ session?: InsightSession; input: SessionDisplay; display: SessionDisplay; previous?: SessionDisplay } | undefined>(undefined);
-  if (frame.current?.input !== snapshot || frame.current.session !== session) {
-    const previous = frame.current?.session !== session ? frame.current?.display : frame.current?.previous;
-    frame.current = { session, input: snapshot, previous,
-      display: previous ? retainSessionDisplay(snapshot, previous) : snapshot };
-  }
+  const local = useRef<ReturnType<typeof createSessionDisplay> | undefined>(undefined);
+  local.current ??= createSessionDisplay();
+  const display = (displayFrame ?? local.current)(session, snapshot);
   const connection = useHosts().find(({ serverId }) => serverId === hostId)?.status;
   useEffect(() => {
     session?.setConnected(connection === undefined || connection === "online");
@@ -38,16 +36,17 @@ export function useSessionMetrics(session: InsightSession | undefined, hostId: s
       detach();
     };
   }, [session, visible]);
-  return frame.current.display;
+  return display;
 }
 
 export function SidebarMetrics({
-  theme, layout, host, session, title, narrow, copySessionId, headerAccessory, visible = true,
+  theme, layout, host, session, title, narrow, copySessionId, headerAccessory, visible = true, displayFrame,
 }: Pick<PluginSidebarItemProps, "theme" | "layout" | "host"> & {
   session?: InsightSession; title: string | null; copySessionId?: () => void; headerAccessory?: ReactNode;
   narrow: boolean; visible?: boolean;
+  displayFrame?: ReturnType<typeof createSessionDisplay>;
 }) {
-  const snapshot = useSessionMetrics(session, host.id, visible);
+  const snapshot = useSessionMetrics(session, host.id, visible, displayFrame);
   const { fontScale } = useWindowDimensions();
   const titleHeight = Math.ceil(metricFontSize(theme) * 19 / 14) * fontScale;
   const copySize = Math.min(14, titleHeight - 2);

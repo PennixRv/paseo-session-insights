@@ -62,6 +62,18 @@ export function retainSessionDisplay(snapshot: SessionDisplay, previous: Session
     { metrics, task: previous.activeTaskDirectory, fixture: previous.fixture });
 }
 
+export function createSessionDisplay() {
+  let frame: { session?: InsightSession; input: SessionDisplay; display: SessionDisplay } | undefined;
+  return (session: InsightSession | undefined, snapshot: SessionDisplay) => {
+    if (frame?.input !== snapshot || frame.session !== session) {
+      const previous = frame?.display;
+      frame = { session, input: snapshot,
+        display: previous ? retainSessionDisplay(snapshot, previous) : snapshot };
+    }
+    return frame.display;
+  };
+}
+
 export function createSession(read: () => Promise<SessionSnapshot>, clock = Date.now, binding?: string) {
   const remembered = binding === undefined ? undefined : recentSessions.get(binding);
   let trusted: Retained = { ...remembered, metrics: { ...remembered?.metrics } };
