@@ -27,14 +27,13 @@ export function CopilotMetrics({ theme, reading, offline, narrow }: Pick<PluginH
   const describe = (label: string, value: string, stale: boolean) =>
     `${label}，${value || "暂无数据"}${stale && value ? "，上次读数" : ""}`;
   const pair = (label: string, value: string, stale: boolean) =>
-    <MetricPair theme={theme} label={label} value={value} description={describe(label, value, stale)} />;
+    <MetricPair theme={theme} label={label} value={value} muted={stale} description={describe(label, value, stale)} />;
   const status = quotaStatus(percent);
   return <View testID="insights-copilot" style={{ gap: metricSection }}>
     <View style={{ gap: metricRows }}>
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: metricRows }}>
         <MetricText theme={theme} heading cell accessibilityRole="header">GitHub Copilot</MetricText>
-        {(quotaStale || usageStale) && <MetricText theme={theme} testID="insights-copilot-retained">上次读数</MetricText>}
-        <MetricText theme={theme} numeric fit testID="insights-copilot-ratio"
+        <MetricText theme={theme} numeric fit muted={quotaStale} testID="insights-copilot-ratio"
           accessibilityLabel={ratio ? describe("已用额度与总额度", ratio, quotaStale) : undefined}>{ratio}</MetricText>
       </View>
       <View testID="insights-copilot-quota-bar" accessible accessibilityRole="progressbar"

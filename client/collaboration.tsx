@@ -529,7 +529,6 @@ export function installCollaboration(
               color: statusColor(part.mark, colors, fresh),
               text: part.count > 999 ? "999+" : String(part.count),
             })),
-            ...(uncertain && parts.length ? [{ icon: <Icon name="History" size={14} color={colors.foregroundMuted} /> }] : []),
           ]} />;
       },
     })) : undefined;

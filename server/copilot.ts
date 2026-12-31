@@ -91,7 +91,6 @@ async function readUsage(get: ReturnType<typeof viewer>, start: number, resetAt:
     return result;
   };
   const first = await page(1);
-  if (first.total_pages > 25) throw new Error("Copilot usage is above the scan budget");
   const ids = new Set<number>();
   let previous: Page["items"][number] | undefined;
   let input = 0, output = 0, requests = 0, cacheRead = 0;

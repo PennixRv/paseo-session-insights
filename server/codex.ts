@@ -9,8 +9,7 @@ const ids = ["input", "output", "cachedInput", "cache", "compactions"] as const;
 const headerBudget = 64 * 1024;
 const tailBudget = 2 * 1024 * 1024;
 const historyChunkBytes = 8 * 1024 * 1024;
-const historyReadBudget = 64 * 1024 * 1024;
-const metadataBudget = 32 * 1024;
+const historyReadMs = 2_000;
 const rolloutPrefix = /^\{"timestamp":"(?<time>[^"\\]{1,80})",(?:"ordinal":\d+,)?"type":"(?<kind>[a-z_]+)","payload":/;
 const sessionIdentity = /^\{(?:"(?:account_scoped|creator_user_id|creator_account_id)":(?:true|false|null|"[^"\\]{0,128}"),)*"(?:id|session_id)":"([a-zA-Z0-9_-]{1,128})"(?:(?:,"(?:id|session_id)":"([a-zA-Z0-9_-]{1,128})")|(?=,|}))/;
 type Projection = Partial<Record<MetricId, Metric>>;
@@ -51,11 +50,6 @@ function scanRecords(bytes: Buffer, cursor: number, state: Scan): number {
     const prefix = buffer.subarray(0, 256).toString("utf8");
     const recordPrefix = rolloutPrefix.exec(prefix)?.groups;
     if (recordPrefix && recordPrefix.kind !== "compacted" && recordPrefix.kind !== "event_msg") continue;
-    if (buffer.length > metadataBudget) {
-      state.compactionUnknown = state.usageUnknown = true;
-      state.usage = undefined;
-      continue;
-    }
     try {
       const record = JSON.parse(buffer.toString("utf8"));
       if (!record || typeof record.type !== "string") throw new Error("unknown rollout record");
@@ -157,14 +151,13 @@ export async function readCodex(codexHome: string, threadId: string | null, sign
         previous.boundary === await boundaryAt(previous.offset);
       const state = resume ? { ...previous.state } : {};
       let verifiedOffset = resume ? previous.offset : newline + 1;
-      let remaining = historyReadBudget;
+      const deadline = performance.now() + historyReadMs;
       let reachedEnd = verifiedOffset === stats.size;
-      while (!reachedEnd && remaining > 0) {
+      while (!reachedEnd && performance.now() < deadline) {
         if (signal.aborted) return unavailable("error");
-        const length = Math.min(stats.size - verifiedOffset, historyChunkBytes, remaining);
+        const length = Math.min(stats.size - verifiedOffset, historyChunkBytes);
         const bytes = await readAt(verifiedOffset, length);
         if (!bytes) return unavailable("waiting");
-        remaining -= length;
         reachedEnd = verifiedOffset + length === stats.size;
         let start = 0;
         if (state.skippingLine) {

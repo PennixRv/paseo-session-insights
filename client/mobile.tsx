@@ -1,5 +1,5 @@
 import { defineTranslations, useAgent, useHosts, useWorkspace, useWorkspaceLayout, type PluginClientContext, type PluginComposerPillItemProps, type PluginHostProps, type PluginPopoverProps } from "@getpaseo/plugin/client";
-import { copyText, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useSyncExternalStore } from "react";
 import { Platform, View } from "react-native";
 import type { Target } from "../shared/metrics.ts";
@@ -125,10 +125,10 @@ export function installInsightsPill(
       const previousPerformance = snapshot.metrics.ttft.state === "stale" || snapshot.metrics.tps.state === "stale";
       return <Capsule item={item} testID="insights-static-pill" label={description} content={item.layout.compact ? content : undefined} parts={[{
         icon: <QuotaMark used={used} color={theme.colors[quotaTone(used, !previousQuota)]} track={foregroundMuted} fresh={!previousQuota} />,
-        text: reading, gap: 4, color: connected ? undefined : `${foregroundMuted}`,
-      }, ...(previousPerformance || used !== undefined && previousQuota ? [{
-        icon: <Icon name="History" size={14} color={foregroundMuted} />,
-      }] : [])]} />;
+        text: reading, gap: 4,
+        color: connected && !previousPerformance && !(used !== undefined && previousQuota)
+          ? theme.colors.foreground : foregroundMuted,
+      }]} />;
     }
 
     return { dispose() { dispose(); displays.clear(); }, mobile };

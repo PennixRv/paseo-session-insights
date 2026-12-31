@@ -53,17 +53,17 @@ export function MetricRow({ children, compact = false }: { children: ReactNode; 
 }
 
 export function MetricText({ theme, children, numeric = false, align = numeric ? "right" : "left", heading = false,
-  single = true, cell = false, fit = false, ...props }: {
+  single = true, cell = false, fit = false, muted = false, ...props }: {
   theme: Theme; children: ReactNode; numeric?: boolean; align?: "left" | "right"; heading?: boolean;
-  single?: boolean; cell?: boolean; fit?: boolean;
+  single?: boolean; cell?: boolean; fit?: boolean; muted?: boolean;
 } & Pick<TextProps, "testID" | "accessibilityRole" | "accessibilityLabel" | "accessibilityLiveRegion">) {
   const fontSize = metricFontSize(theme);
   const Element = single ? ClippedText : Text;
   return <Element {...props}
     style={{
       fontSize, lineHeight: Math.ceil(fontSize * 19 / 14),
-      color: heading ? metricHeadingColor(theme) : theme.colors.foreground,
-      opacity: heading ? 1 : 0.85,
+      color: muted ? theme.colors.foregroundMuted : heading ? metricHeadingColor(theme) : theme.colors.foreground,
+      opacity: heading || muted ? 1 : 0.85,
       fontWeight: "400",
       textAlign: align,
       ...(numeric ? { fontVariant: ["tabular-nums"] } : {}),
@@ -71,13 +71,13 @@ export function MetricText({ theme, children, numeric = false, align = numeric ?
     }}>{children == null || children === "" ? "\u00a0" : children}</Element>;
 }
 
-export function MetricPair({ theme, label, value, description = `${label}，${value || "暂无数据"}`, testID }: {
-  theme: Theme; label: string; value: string; description?: string; testID?: string;
+export function MetricPair({ theme, label, value, description = `${label}，${value || "暂无数据"}`, testID, muted }: {
+  theme: Theme; label: string; value: string; description?: string; testID?: string; muted?: boolean;
 }) {
   return <View testID={testID} accessible accessibilityLabel={description}
     style={{ flex: 1, minWidth: 0, flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", gap: metricRows }}>
     <View style={{ flexShrink: 1, minWidth: 0 }}><MetricText theme={theme}>{label}</MetricText></View>
-    <MetricText theme={theme} numeric fit>{value}</MetricText>
+    <MetricText theme={theme} numeric fit muted={muted}>{value}</MetricText>
   </View>;
 }
 

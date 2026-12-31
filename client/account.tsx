@@ -81,7 +81,7 @@ export function AccountMetrics({ reading, theme, narrow, headerAccessory, offlin
   const usageLabels = ["合计消耗", "请求计数", "缓存命中"] as const;
   const timePair = (label: string, instant?: number | string | null, previous = false) => {
     const value = formatAccountTime(instant);
-    return <MetricPair theme={theme} label={label} value={value}
+    return <MetricPair theme={theme} label={label} value={value} muted={previous || offline}
       description={`${label}，${value ? `${value}，北京时间${previous || offline ? "，上次读数" : ""}` : "暂无数据"}`} />;
   };
   const pairRow = (left: ReactNode, right: ReactNode) => narrow ? <>
@@ -103,6 +103,7 @@ export function AccountMetrics({ reading, theme, narrow, headerAccessory, offlin
         <MetricRow compact={narrow}>
           <MetricText theme={theme} cell>{label}</MetricText>
           {values.map((value, i) => <MetricText key={usageLabels[i]} theme={theme} numeric={!header}
+            muted={!header && (retained || i === 2 && index !== undefined && !!snapshot?.retainedCache?.[periodKeys[index]])}
             align={i === 1 ? "left" : "right"} cell>{value}</MetricText>)}
         </MetricRow>
       </View>
@@ -117,11 +118,9 @@ export function AccountMetrics({ reading, theme, narrow, headerAccessory, offlin
             <MetricText theme={theme} cell heading accessibilityRole="header" testID="insights-account-title"
               accessibilityLabel={state === "missing-key" ? "ChatGPT，尚未配置 Sub2API 只读凭据" :
                 state === "forbidden" ? "ChatGPT，Sub2API 拒绝读取" : undefined}>{accountTitle(reading)}</MetricText>
-            {snapshot && (offline || [snapshot.quota, snapshot.subscription, ...usage].some(value => value?.state === "stale")) &&
-              <MetricText theme={theme} testID="insights-account-retained">上次读数</MetricText>}
             {headerAccessory}
           </View>,
-          <MetricPair theme={theme} label={quotaStatusLabel} value={status}
+          <MetricPair theme={theme} label={quotaStatusLabel} value={status} muted={oldQuota}
             description={status && oldQuota ? `${quotaStatusLabel}，${status}，上次读数` : undefined} />,
         )}
         <QuotaBars theme={theme} used={window?.used} resetAt={window?.resetAt} oldQuota={oldQuota} visible={visible} />

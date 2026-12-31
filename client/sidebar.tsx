@@ -56,6 +56,7 @@ export function SidebarMetrics({
     const reading = snapshot.metrics[id];
     const value = formatMetric(id, reading, true);
     return <MetricPair key={id} testID={`insights-sidebar-metric-${id}`} theme={theme} label={shortLabels[id]} value={value}
+      muted={reading.state === "stale"}
       description={[labels[id], value, stateLabels[reading.state], reading.basis].filter(Boolean).join("，")} />;
   };
   const sessionRows = [...detailGroups[0].ids, ...detailGroups[1].ids];
@@ -71,8 +72,6 @@ export function SidebarMetrics({
         paddingRight: layout.platform === "web" || layout.compact ? 44 : undefined }}>
         <MetricText theme={theme} cell heading testID="insights-sidebar-title" accessibilityRole="header"
           accessibilityLabel={snapshot.fixture ? [title, "演示数据"].filter(Boolean).join("，") : undefined}>{title}</MetricText>
-        {Object.values(snapshot.metrics).some(value => value.state === "stale") &&
-          <MetricText theme={theme} testID="insights-sidebar-retained">上次读数</MetricText>}
         {headerAccessory}
         {canCopy && <Pressable testID="insights-copy-session-id" accessibilityRole="button"
           accessibilityLabel="复制 Codex 会话 ID" onPress={copySessionId}

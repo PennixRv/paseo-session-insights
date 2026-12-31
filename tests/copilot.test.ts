@@ -132,11 +132,31 @@ test("walks the full page sequence, verifies the first page and does not carry t
   assert.deepEqual(pages, [1, 2, 1, 1, 1]);
 });
 
-test("unconfigured, isolated, non-monthly, shifted, drifting and oversized histories cannot appear as full cycle usage", async () => {
+test("a full cycle exceeding 25 pages is read rather than silently discarded", async () => {
+  const pages: number[] = [];
+  const read = createCopilotReader(new AbortController().signal, async () => config, async url => {
+    const path = new URL(String(url));
+    if (path.pathname === "/usage/github-copilot") return response(subscription());
+    const page = Number(path.searchParams.get("page"));
+    pages.push(page);
+    const length = Math.min(100, 2750 - (page - 1) * 100);
+    const items = Array.from({ length }, (_, index) => {
+      const id = 2750 - (page - 1) * 100 - index;
+      return row(id, id === 1 ? "other" : "copilot");
+    });
+    return response(events(items, { page, total: 2750, total_pages: 28 }));
+  }, () => now);
+  const result = await read();
+  assert(result.state === "enabled");
+  assert.deepEqual(result.usage, { input: 2749 * 7, output: 2749 * 5, requests: 2749, cache: 3 / 7 * 100 });
+  assert.deepEqual(pages, [...Array.from({ length: 28 }, (_, index) => index + 1), 1]);
+});
+
+test("unconfigured, isolated, non-monthly, shifted, drifting and duplicate histories cannot appear as full cycle usage", async () => {
   const disabled = createCopilotReader(new AbortController().signal, async () => undefined,
     async () => { assert.fail("unconfigured reader made a request"); }, () => now);
   assert.deepEqual(await disabled(), { state: "disabled" });
-  for (const mode of ["isolated", "non-monthly", "shifted", "drift", "duplicate", "over budget"] as const) {
+  for (const mode of ["isolated", "non-monthly", "shifted", "drift", "duplicate"] as const) {
     let eventReads = 0;
     const reader = createCopilotReader(new AbortController().signal, async () => config, async url => {
       if (new URL(String(url)).pathname === "/usage/github-copilot") {
@@ -145,9 +165,8 @@ test("unconfigured, isolated, non-monthly, shifted, drifting and oversized histo
       }
       eventReads++;
       if (mode === "shifted") return response(events([], { range: { start_ms: from + 5, end_ms: now } }));
-      if (mode === "duplicate") return response(events([row(1), row(1)]));
       if (mode === "drift") return response(events([row(eventReads)]));
-      return response(events(Array.from({ length: 100 }, (_, index) => row(100 - index)), { total: 2501, total_pages: 26 }));
+      return response(events([row(1), row(1)]));
     }, () => now);
     const result = await reader();
     assert.equal(result.state, "enabled");

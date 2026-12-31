@@ -392,6 +392,15 @@ test("Codex reads structured metadata independent of field order and never certi
     }) + "\n");
     const unrelated = await read();
     assert.equal(unrelated.compactions && "value" in unrelated.compactions && unrelated.compactions.value, 0);
+    await appendFile(path, JSON.stringify({ timestamp: time, type: "compacted", payload: {
+      replacement_history: [{ text: "x".repeat(350 * 1024), window_number: 99 }], window_number: 1,
+    } }) + "\n");
+    await appendFile(path, JSON.stringify({ timestamp: time, type: "event_msg", payload: {
+      type: "agent_message", message: "x".repeat(80 * 1024),
+    } }) + "\n");
+    const large = await read();
+    assert.equal(large.compactions && "value" in large.compactions && large.compactions.value, 1,
+      "normal large compactions and unrelated messages must not corrupt the counter");
     await appendFile(path, JSON.stringify({ timestamp: time, type: "event_msg", payload: {
       padding: "x".repeat(33 * 1024), type: "thread_rolled_back",
     } }) + "\n");
@@ -399,7 +408,7 @@ test("Codex reads structured metadata independent of field order and never certi
   } finally { await rm(home, { recursive: true }); }
 });
 
-test("Codex continues a log larger than its read budget without calling a sample-free tail an empty thread", async () => {
+test("Codex continues a timed-out scan and completes a growing log beyond the former byte cap", async ({ mock }) => {
   const home = await mkdtemp(join(tmpdir(), "paseo-codex-budget-"));
   try {
     await mkdir(join(home, "sessions"));
@@ -417,15 +426,22 @@ test("Codex continues a log larger than its read budget without calling a sample
     const filler = event("response_item", { text: "x".repeat(40 * 1024) }).repeat(26);
     for (let i = 0; i < 65; i++) await appendFile(path, filler);
     const signal = new AbortController().signal;
+    let ticks = 0;
+    mock.method(performance, "now", () => ticks++ < 2 ? 0 : 2001);
     const first = await readCodex(home, "budget-thread", signal);
+    mock.restoreAll();
     assert.equal(first.input?.state, "waiting");
     assert.equal(first.compactions?.state, "waiting");
     const completed = await readCodex(home, "budget-thread", signal);
     assert.equal(completed.input && "value" in completed.input && completed.input.value, 222);
     assert.equal(completed.compactions && "value" in completed.compactions && completed.compactions.value, 0);
+    await appendFile(path, event("compacted", { window_number: 1 }));
+    const growing = await readCodex(home, "budget-thread", signal);
+    assert.equal(growing.compactions && "value" in growing.compactions && growing.compactions.value, 1,
+      "a changed long file must be able to complete a fresh scan");
     await appendFile(path, '{"timestamp":"2026-12-30T01:00:00Z","type":"event_msg","payload":{"type":"token_count",invalid}\n');
     assert.equal((await readCodex(home, "budget-thread", signal)).input?.state, "error");
-  } finally { await rm(home, { recursive: true }); }
+  } finally { mock.restoreAll(); await rm(home, { recursive: true }); }
 });
 
 test("Codex adapter follows only the indexed thread and projects known metadata", async () => {
