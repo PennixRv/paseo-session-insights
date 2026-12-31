@@ -33,6 +33,55 @@ test("a display surface survives composer remounts without sharing trusted value
   second.dispose();
 });
 
+test("workspace names follow exact session history, gaps and renames without granting transition authority", async () => {
+  const a = createSession(async () => ({ ...fixtureSnapshot(1), activeTaskDirectory: "task-a" }), Date.now, "name-host-a");
+  const b = createSession(async () => ({ ...fixtureSnapshot(2), activeTaskDirectory: "task-b" }), Date.now, "name-host-b");
+  const display = createSessionDisplay();
+  try {
+    await a.refresh();
+    a.setWorkspaceTitle("工作区 A");
+    await b.refresh();
+    b.setWorkspaceTitle("工作区 B");
+    assert.equal(display(a, a.current(), "工作区 A").workspaceTitle, "工作区 A");
+    assert.equal(display(undefined, sessionSnapshot(emptySnapshot("loading"))).workspaceTitle, "工作区 A");
+    assert.equal(display(b, b.current()).workspaceTitle, "工作区 B");
+    assert.equal(display(a, a.current()).workspaceTitle, "工作区 A");
+    assert.equal(display(a, a.current(), "工作区 A 改名").workspaceTitle, "工作区 A 改名");
+    a.setWorkspaceTitle("工作区 A 改名");
+    a.dispose();
+    const restored = createSession(async () => emptySnapshot("error"), Date.now, "name-host-a");
+    assert.equal(restored.current().workspaceTitle, "工作区 A 改名");
+    assert.equal(restored.current().workspaceTitleStale, true);
+    const newTarget = createSession(async () => emptySnapshot("error"), Date.now, "name-host-c");
+    assert.equal(display(newTarget, newTarget.current()).workspaceTitle, "工作区 A 改名");
+    assert.equal(newTarget.current().workspaceTitle, undefined);
+    newTarget.dispose(true);
+    assert.equal(display(undefined, sessionSnapshot(emptySnapshot("loading"))).workspaceTitle, undefined);
+    restored.dispose(true);
+  } finally { a.dispose(true); b.dispose(true); }
+});
+
+test("confirmed revocation clears names and tasks from both target history and the display frame", async () => {
+  let reading: ReturnType<typeof fixtureSnapshot> = { ...fixtureSnapshot(1), activeTaskDirectory: "private-task" };
+  const session = createSession(async () => reading, Date.now, "revoked-metadata");
+  const display = createSessionDisplay();
+  try {
+    await session.refresh();
+    session.setWorkspaceTitle("private-workspace");
+    display(session, session.current(), "private-workspace");
+    reading = emptySnapshot("forbidden");
+    await session.refresh();
+    const denied = display(session, session.current());
+    assert.equal(denied.activeTaskDirectory, null);
+    assert.equal(denied.workspaceTitle, null);
+    assert.equal(display(undefined, sessionSnapshot(emptySnapshot("loading"))).workspaceTitle, undefined);
+    const reopened = createSession(async () => emptySnapshot("error"), Date.now, "revoked-metadata");
+    assert.equal(reopened.current().workspaceTitle, undefined);
+    assert.equal(reopened.current().activeTaskDirectory, undefined);
+    reopened.dispose(true);
+  } finally { session.dispose(true); }
+});
+
 test("session metrics v2 have no Teamwork fields; old readers retain their original fields", async () => {
   const target = { workspaceId: "workspace", agentId: "agent" };
   const resolve = async () => ({ ...target, serverId: "host", threadId: "thread", workspaceRoot: "/project" });
@@ -50,6 +99,30 @@ test("session metrics v2 have no Teamwork fields; old readers retain their origi
   const mismatch = await handler.read(target, resolve, resolve, false, "previous-thread");
   assert.equal(mismatch.metrics.input.state, "unlinked");
   assert.deepEqual(requests, [true, false]);
+});
+
+test("a cold-target display withdraws only transition fields whose original source was revoked", async () => {
+  for (const removed of [false, true]) {
+    let reading: ReturnType<typeof fixtureSnapshot> = { ...fixtureSnapshot(1), activeTaskDirectory: "private-task-a" };
+    const a = createSession(async () => reading);
+    const b = createSession(async () => emptySnapshot("error"));
+    const display = createSessionDisplay();
+    try {
+      await a.refresh();
+      a.setWorkspaceTitle("private-title-a");
+      display(a, a.current());
+      assert.equal(display(b, b.current()).activeTaskDirectory, "private-task-a");
+      if (removed) a.dispose(true);
+      else { reading = emptySnapshot("forbidden"); await a.refresh(); }
+      await b.refresh();
+      const withdrawn = display(b, b.current(), "工作区 B");
+      assert.equal(withdrawn.activeTaskDirectory, undefined);
+      assert.equal(withdrawn.workspaceTitle, "工作区 B");
+      assert.equal("value" in withdrawn.metrics.input, false);
+      assert.equal(b.current().activeTaskDirectory, undefined);
+      assert.equal(display(b, b.current(), "工作区 B").workspaceTitle, "工作区 B");
+    } finally { a.dispose(true); b.dispose(true); }
+  }
 });
 
 function deferred<T>() {

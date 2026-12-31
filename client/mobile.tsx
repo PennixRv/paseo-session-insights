@@ -33,17 +33,20 @@ export function installInsightsPill(
     const agent = useAgent(agentId);
     const entry = useSyncExternalStore(subscribe, () => getEntry(agentId));
     const name = useWorkspace(agent?.workspace ?? "", workspace => workspace.title?.trim() || workspace.name);
-    const codex = agent?.provider === "codex" && agent.hostId === host.id && agent.workspaceId === workspaceId;
+    const bound = entry && sameTarget(entry, host.id, { agentId, workspaceId }) ? entry : undefined;
+    const verified = agent?.provider === "codex" && agent.hostId === host.id && agent.workspaceId === workspaceId;
+    const codex = verified || (!agent && !!bound);
     return {
-      entry: codex && entry && sameTarget(entry, host.id, { agentId, workspaceId }) ? entry : undefined,
+      entry: codex ? bound : undefined,
       codex,
-      name,
+      verified,
+      name: verified ? name : undefined,
     };
   }
 
   function Summary(props: PluginHostProps & Target & { refreshAccount?: boolean }) {
     const { narrow, onLayout } = useMetricGrid(props.theme);
-    const { entry, codex, name } = useEntry(props);
+    const { entry, codex, name, verified } = useEntry(props);
     const actionable = useSyncExternalStore(subscribe, () => getActionableEntry(props.agentId));
     const toast = useToast();
     const online = useHosts().find(({ serverId }) => serverId === props.host.id)?.status;
@@ -65,8 +68,8 @@ export function installInsightsPill(
           <AccountMetrics theme={props.theme} reading={account} narrow={narrow} offline={offline} />
           <MetricDivider theme={props.theme} />
         </>}
-        {codex ? <SidebarMetrics {...props} title={name || null} session={entry?.session} narrow={narrow}
-          copySessionId={entry && actionable === entry && entry.runtimeId && (online === undefined || online === "online") ? () => {
+        {codex ? <SidebarMetrics {...props} title={name ?? undefined} session={entry?.session} narrow={narrow}
+          copySessionId={verified && entry && actionable === entry && entry.runtimeId && (online === undefined || online === "online") ? () => {
             void copyFocusedSessionId(entry, () => getActionableEntry(props.agentId), copyText).then(result => {
               if (result === "copied") toast.show("已复制会话 ID");
               else toast.error(result === "denied" ? "无法复制会话 ID" : "当前会话已不可用");

@@ -6,9 +6,14 @@ const retryDelays = [2_000, 4_000, 8_000];
 type Retained = {
   metrics: Partial<Record<SessionMetricId, Extract<Metric, { value: unknown }>>>;
   task?: SessionSnapshot["activeTaskDirectory"];
+  title?: string | null;
   fixture?: boolean;
 };
-export type SessionDisplay = SessionSnapshot & { activeTaskDirectoryStale?: true };
+export type SessionDisplay = SessionSnapshot & {
+  activeTaskDirectoryStale?: true;
+  workspaceTitle?: string | null;
+  workspaceTitleStale?: true;
+};
 const sessionKey = Symbol.for("paseo-session-insights/session-cache/v5");
 const app = globalThis as typeof globalThis & { [sessionKey]?: Map<string, Retained> };
 const recentSessions = app[sessionKey] ??= new Map();
@@ -49,29 +54,70 @@ function withPrevious(snapshot: SessionDisplay, previous: Retained, sameSession 
   } else if (!complete) {
     for (const id of pair) if ("value" in metrics[id]) metrics[id] = { state: "no-records", source: metrics[id].source };
   }
+  const denied = sessionMetricIds.every(id =>
+    snapshot.metrics[id].state === "unlinked" || snapshot.metrics[id].state === "forbidden");
   const task = previous.task !== undefined ? previous.task : transition?.task;
+  const title = previous.title !== undefined ? previous.title : transition?.title;
   return { ...snapshot, metrics, fixture: snapshot.fixture || retainedFixture,
     ...(snapshot.activeTaskDirectory === undefined && task !== undefined &&
-      { activeTaskDirectory: task, activeTaskDirectoryStale: true as const }) };
+      { activeTaskDirectory: task, activeTaskDirectoryStale: true as const }),
+    ...(snapshot.workspaceTitle === undefined && title !== undefined &&
+      { workspaceTitle: title, workspaceTitleStale: true as const }),
+    ...(denied && { activeTaskDirectory: null, activeTaskDirectoryStale: undefined,
+      workspaceTitle: null, workspaceTitleStale: undefined }) };
 }
 
 export function retainSessionDisplay(snapshot: SessionDisplay, previous: SessionDisplay): SessionDisplay {
   const metrics = Object.fromEntries(
     Object.entries(previous.metrics).filter(([, value]) => "value" in value)) as Retained["metrics"];
   return withPrevious(snapshot, { metrics: {} }, false,
-    { metrics, task: previous.activeTaskDirectory, fixture: previous.fixture });
+    { metrics, task: previous.activeTaskDirectory, title: previous.workspaceTitle, fixture: previous.fixture });
 }
 
 export function createSessionDisplay() {
-  let frame: { session?: InsightSession; input: SessionDisplay; display: SessionDisplay } | undefined;
-  return (session: InsightSession | undefined, snapshot: SessionDisplay) => {
-    if (frame?.input !== snapshot || frame.session !== session) {
-      const previous = frame?.display;
-      frame = { session, input: snapshot,
-        display: previous ? retainSessionDisplay(snapshot, previous) : snapshot };
+  type Sources = Partial<Record<SessionMetricId | "task" | "title", InsightSession>>;
+  let frame: { session?: InsightSession; input: SessionDisplay; title?: string | null;
+    display: SessionDisplay; sources: Sources } | undefined;
+  const displayFrame = (session: InsightSession | undefined, snapshot: SessionDisplay, title?: string | null) => {
+    if (frame?.session && !frame.session.status().linked) frame = undefined;
+    let previous = frame?.display;
+    const sources = { ...frame?.sources };
+    let revoked = false;
+    for (const key of Object.keys(sources) as (keyof Sources)[]) {
+      if (sources[key]?.status().linked !== false || !previous) continue;
+      previous = { ...previous, metrics: { ...previous.metrics } };
+      if (key === "task") {
+        previous.activeTaskDirectory = undefined;
+        previous.activeTaskDirectoryStale = undefined;
+      } else if (key === "title") {
+        previous.workspaceTitle = undefined;
+        previous.workspaceTitleStale = undefined;
+      } else previous.metrics[key] = { state: "loading" };
+      delete sources[key];
+      revoked = true;
+    }
+    if (frame?.input !== snapshot || frame.session !== session || frame.title !== title || revoked) {
+      const { workspaceTitleStale: _staleTitle, ...fresh } = snapshot;
+      const input = title === undefined
+        ? { ...snapshot, ...(snapshot.workspaceTitle !== undefined && { workspaceTitleStale: true as const }) }
+        : { ...fresh, workspaceTitle: title };
+      const display = previous ? retainSessionDisplay(input, previous) : input;
+      const nextSources: Sources = {};
+      for (const id of sessionMetricIds) {
+        if ("value" in display.metrics[id])
+          nextSources[id] = display.metrics[id] === input.metrics[id] ? session : sources[id];
+      }
+      if (display.activeTaskDirectory != null)
+        nextSources.task = input.activeTaskDirectory === undefined ? sources.task : session;
+      if (display.workspaceTitle != null)
+        nextSources.title = input.workspaceTitle === undefined ? sources.title : session;
+      frame = { session, input: snapshot, title, display, sources: nextSources };
     }
     return frame.display;
   };
+  return Object.assign(displayFrame, {
+    sources: () => [...new Set(Object.values(frame?.sources ?? {}))],
+  });
 }
 
 export function createSession(read: () => Promise<SessionSnapshot>, clock = Date.now, binding?: string) {
@@ -124,9 +170,11 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
             snapshot.metrics[id].sourceBinding !== trusted.metrics[id]?.sourceBinding) delete trusted.metrics[id];
       }
     }
-    if (sessionMetricIds.every(id => snapshot.metrics[id].state === "unlinked" || snapshot.metrics[id].state === "forbidden"))
+    if (sessionMetricIds.every(id => snapshot.metrics[id].state === "unlinked" || snapshot.metrics[id].state === "forbidden")) {
       linked = false;
-    else if (sessionMetricIds.some(id => "value" in snapshot.metrics[id] || snapshot.metrics[id].state === "no-records")) linked = true;
+      trusted = { metrics: {} };
+      transition = undefined;
+    } else if (sessionMetricIds.some(id => "value" in snapshot.metrics[id] || snapshot.metrics[id].state === "no-records")) linked = true;
     const sameSession = Boolean(trusted.fixture) === snapshot.fixture;
     for (const id of sessionMetricIds) {
       if (id === "ttft" || id === "tps") continue;
@@ -144,13 +192,13 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
         !("value" in snapshot.metrics[id]))) {
       for (const id of pair) delete trusted.metrics[id];
     }
-    if (snapshot.activeTaskDirectory !== undefined) trusted.task = snapshot.activeTaskDirectory;
+    if (linked && snapshot.activeTaskDirectory !== undefined) trusted.task = snapshot.activeTaskDirectory;
     if (snapshot.fixture || Object.values(snapshot.metrics).some(reading => "value" in reading)) trusted.fixture = snapshot.fixture;
     if (!Object.keys(trusted.metrics).length && trusted.task === undefined) delete trusted.fixture;
     current = withPrevious(snapshot, trusted, sameSession, transition);
     if (binding !== undefined) {
       recentSessions.delete(binding);
-      if (Object.keys(trusted.metrics).length || trusted.task !== undefined)
+      if (Object.keys(trusted.metrics).length || trusted.task !== undefined || trusted.title !== undefined)
         recentSessions.set(binding, { ...trusted, metrics: { ...trusted.metrics } });
       if (recentSessions.size > 128) recentSessions.delete(recentSessions.keys().next().value!);
     }
@@ -222,6 +270,14 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
       return () => { listeners.delete(listener); };
     },
     refresh: () => refresh(),
+    setWorkspaceTitle(title: string | null) {
+      if (disposed || !linked || trusted.title === title) return;
+      trusted.title = title;
+      current = { ...current, workspaceTitle: title, workspaceTitleStale: undefined };
+      if (binding !== undefined) recentSessions.set(binding, { ...trusted, metrics: { ...trusted.metrics } });
+      if (recentSessions.size > 128) recentSessions.delete(recentSessions.keys().next().value!);
+      notify();
+    },
     setRunning(active: boolean) {
       if (running === active) return;
       running = active;
@@ -268,7 +324,7 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
     },
     invalidate(nextBinding?: string) {
       const previous: Retained = {
-        metrics: {}, task: current.activeTaskDirectory, fixture: current.fixture,
+        metrics: {}, task: current.activeTaskDirectory, title: current.workspaceTitle, fixture: current.fixture,
       };
       for (const id of sessionMetricIds) {
         const metric = current.metrics[id];
@@ -292,6 +348,11 @@ export function createSession(read: () => Promise<SessionSnapshot>, clock = Date
     },
     dispose(forget = false) {
       if (forget && binding !== undefined) recentSessions.delete(binding);
+      if (forget) {
+        linked = false;
+        current = withPrevious(sessionSnapshot(emptySnapshot("unlinked")), { metrics: {} });
+        notify();
+      }
       disposed = true;
       clearTimeout(timer);
       listeners.clear();

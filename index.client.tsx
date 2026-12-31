@@ -80,8 +80,8 @@ export default function contribute(client: PluginClientContext) {
     const accountPanel = (accountVisible || compactPair) &&
       <AccountMetrics {...props} reading={account} narrow={narrow} offline={offline} visible={accountVisible}
         headerAccessory={switcher(true)} />;
-    const sessionPanel = showSession ? <SidebarMetrics {...props} title={hasSession ? workspaceName : null}
-      session={hasSession ? entry.session : undefined} narrow={narrow} visible={sessionVisible} displayFrame={footerDisplay}
+    const sessionPanel = showSession ? <SidebarMetrics {...props} title={hasSession ? workspaceName ?? undefined : undefined}
+      session={entry?.session} narrow={narrow} visible={sessionVisible} displayFrame={footerDisplay}
       copySessionId={hasSession && props.layout.platform === "web" && entry.runtimeId && eligible && !offline ? () => {
         void copyFocusedSessionId(entry, () => {
           const focused = focusedEntry(props.host.id);
